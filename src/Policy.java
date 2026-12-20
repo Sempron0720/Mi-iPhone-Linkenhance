@@ -24,5 +24,9 @@ final class Policy {
         return Action.WAIT;
     }
     boolean stalled(long now){return unowned>=0&&now-unowned>=120000;}
+    // GATT can reconnect a few seconds before MiLink joins the same link.
+    boolean awaitingOwner(long now,boolean manual,boolean idle,boolean active){
+        return manual&&idle&&active&&unowned>=0&&now>=unowned&&now-unowned<8000;
+    }
     void reset(){unowned=stable=-1;errors=0;retryAt=0;}
 }

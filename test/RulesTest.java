@@ -1,7 +1,72 @@
-import zak.relay.Permit;
+import zak.relay.*;
 import java.util.UUID;
 public class RulesTest {
     static int n;
+    static final String A="AA:BB:CC:01:02:03",B="AA:BB:CC:01:02:04";
+    public static class FakeBluetooth {
+        String address,name,alias="";
+        FakeBluetooth(String addr,String label){address=addr;name=label;}
+        public String getAddress(){return address;}
+        public FakeBluetooth getBluetoothClass(){return this;}
+        public int getMajorDeviceClass(){return 512;}
+        public String[] getUuids(){return new String[]{"0000111f-0000-1000-8000-00805f9b34fb"};}
+        public int getType(){return 3;}
+        public String getName(){return name;}
+        public String getAlias(){return alias;}
+        public int getBondState(){return 12;}
+        java.util.Set<FakeBluetooth> bonded=new java.util.HashSet<>();
+        public java.util.Set<FakeBluetooth> getBondedDevices(){return bonded;}
+        public java.util.List<FakeBluetooth> getConnectedDevices(int profile){return new java.util.ArrayList<>(bonded);}
+    }
+    static void compatibility()throws Exception{
+        for(String brand:new String[]{"Xiaomi","REDMI","Redmi","xiaomi"}){
+            ok(Platform.supports(brand,"OS4.0.9.0.XGNCNXM",37));
+            ok(Platform.supports(brand,"OS4.1.1.0.OTHER",36));
+            ok(!Platform.supports(brand,"OS40.1",37));
+            ok(!Platform.supports(brand,"OS3.0.0",36));
+            ok(!Platform.supports(brand,"OS4.1.2",38));
+            ok(!Platform.relay(brand,"OS4.0.3",35));
+            ok(Platform.relay(brand,"OS4.0.3",36));
+        }
+        ok(!Platform.supports("unrelated","OS4.0.0",37));
+        ok(Phones.matches("xx:xx:xx:xx:02:03",A));
+        ok(!Phones.matches("xx:xx:xx:xx:02:03",B));
+        ok(!Phones.matches("xx:xx:xx:xx:xx:03",A));
+        ok(Phones.matches(A.toLowerCase(),A));
+        ok(!Phones.matches(null,A));
+        for(String name:new String[]{"iPhone","iPhone 17 Pro Max","iPhone 14","小王的iPhone","iPhone SE","Sam’s iPhone","iphone16e"}){
+            Phones f=new Phones();f.add(A,12,3,512,name,"",true,false);
+            ok(A.equals(f.pick()));ok("auto".equals(f.status()));
+            f.add(B,12,3,512,"iPhone 15","",true,false);
+            ok(f.ambiguous()&&f.pick()==null);
+        }
+        Phones f=new Phones();
+        f.add(B,12,3,1024,"iPhone AirPods","",true,true);
+        f.add(B,12,1,512,"iPhone","",true,true);
+        f.add(B,12,3,512,"Android","",true,false);
+        f.add(B,10,3,512,"iPhone","",true,true);
+        f.add(B,12,3,512,"iPhone","",false,false);
+        ok(f.pick()==null);
+        f.add(A,12,3,512,"Renamed","",true,true);ok(A.equals(f.pick()));
+        f.add(B,12,3,512,"custom","MiLink-iPhone",true,false);ok(B.equals(f.pick()));
+        f.add(A,12,3,512,"custom","milink-iphone",true,false);ok(f.pick()==null&&f.ambiguous());
+        Signals s=new Signals();ok(!s.supported());status(s);ok(s.supported()&&!s.hfp);s.read("Profile: HeadsetClientService");ok(s.supported()&&s.hfp);
+        s.read("id: 1 address: xx:xx:xx:xx:02:03 transport: BT_TRANSPORT_LE ch_state: GATT_CH_OPEN, ACL holders gatt_if: com.milink.service (1)");
+        ok(Phones.matches(s.ownerAddress,A));
+        s.read("app_if: 23, appName: com.milink.service, transport: LE");
+        FakeBluetooth a=new FakeBluetooth(A,"iPhone 15 Pro"),b=new FakeBluetooth(B,"iPhone 12");
+        Link.manager=Link.adapter=a;a.bonded.add(a);
+        ok(Link.match()==a&&Link.uniqueOwner(s,a));
+        a.bonded.add(b);
+        ok(Link.match()==null&&"multiple".equals(Link.selection));
+        b.alias="MiLink-iPhone";
+        ok(Link.match()==b&&!Link.uniqueOwner(s,b));
+        b.address="02:11:33:44:02:03";
+        ok(!Link.uniqueOwner(s,b));
+        a.bonded.remove(b);
+        ok(!Link.uniqueOwner(s,b));
+        Link.manager=Link.adapter=null;
+    }
     static void ok(boolean x){if(!x)throw new AssertionError(n);n++;}
     static void status(Signals s){
         s.read("    State:         ON");
@@ -13,6 +78,7 @@ public class RulesTest {
         s.read("stack::gatt  01-01-2026 old id:0 transport: BT_TRANSPORT_LE  ch_state: GATT_CH_OPEN, ACL holders gatt_if: com.milink.service (59), ");
     }
     public static void main(String[] args)throws Exception{
+        compatibility();
         String holder="  id: 0  address: xxx transport: BT_TRANSPORT_LE  ch_state: GATT_CH_OPEN, ACL holders gatt_if: GattServer (57), com.milink.service (59), ";
         Signals s=new Signals();ok(!s.idle());status(s);ok(s.idle());ok(!s.owned());
         s.read("  app_if: 59, appName: com.milink.service, transport: LE");
@@ -41,16 +107,18 @@ public class RulesTest {
         ok(p.evaluate(9090001,true,true,true,false,true,true,true)==Policy.Action.WAIT);
         ok(p.errors==0&&p.retryAt==0);
         UUID id=UUID.randomUUID();
-        String code=Permit.issue(26,2000,id);
-        String pending=Permit.setup(26,2000);
-        ok(Permit.watching(pending,26,2000));ok(!Permit.watching(pending,26,1999));
-        ok(Permit.watching(pending,26,241999));ok(!Permit.watching(pending,26,242000));
-        ok(!Permit.watching(pending,27,2100));ok(!Permit.watching(code,26,2100));
-        ok(!Permit.matches(pending,26,2100,id));ok(!Permit.watching(null,26,2000));
-        ok(Permit.matches(code,26,2001,id));ok(!Permit.matches(code,26,1999,id));
-        ok(!Permit.matches(code,26,62000,id));ok(!Permit.matches(code,27,2030,id));
-        ok(!Permit.matches(code,26,2040,UUID.randomUUID()));ok(!Permit.matches(null,26,2040,id));
-        ok(!Permit.matches("bad",26,2300,id));ok(!Permit.matches(code,26,2400,null));
+        String code=Permit.issue(26,2000,id,A);
+        String pending=Permit.setup(26,2000,A);
+        ok(Permit.watching(pending,26,2000,A));ok(!Permit.watching(pending,26,1999,A));
+        ok(Permit.watching(pending,26,241999,A));ok(!Permit.watching(pending,26,242000,A));
+        ok(!Permit.watching(pending,27,2100,A));ok(!Permit.watching(code,26,2100,A));
+        ok(!Permit.matches(pending,26,2100,id,A));ok(!Permit.watching(null,26,2000,A));
+        ok(Permit.matches(code,26,2001,id,A));ok(!Permit.matches(code,26,1999,id,A));
+        ok(!Permit.matches(code,26,62000,id,A));ok(!Permit.matches(code,27,2030,id,A));
+        ok(!Permit.matches(code,26,2040,UUID.randomUUID(),A));ok(!Permit.matches(null,26,2040,id,A));
+        ok(!Permit.matches("bad",26,2300,id,A));ok(!Permit.matches(code,26,2400,null,A));
+        ok(!Permit.watching(pending,26,2010,B));ok(!Permit.matches(code,26,2001,id,B));
+        ok(!code.contains(A)&&!pending.contains(A));
         for(int count=0;count<4;count++)for(int state=0;state<8;state++)for(int flags=0;flags<8;flags++)
             ok(Permit.eligible(count,(flags&1)!=0,state,(flags&2)!=0,(flags&4)!=0)==(flags==5&&state==0&&count==1));
         System.out.println("Link checks passed: "+n);

@@ -1,24 +1,40 @@
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import java.io.*;
+import zak.relay.Platform;
 import java.util.*;
 
 public final class Link {
-    static final String TARGET="iPhone 17 Pro Max";
+    static volatile String selection="missing";
     static Object shell,adapter,manager;
     static Class<?> device,context;
     static long now(){return System.nanoTime()/1000000;}
     static Object get(Object o,String name)throws Exception{return o.getClass().getMethod(name).invoke(o);}
+    static String address(Object d)throws Exception{
+        String a=(String)get(d,"getAddress");
+        if(!Phones.address(a))throw new IllegalStateException("Device identity unavailable");
+        return a;
+    }
     static Object match()throws Exception{
-        Object found=null;
+        Phones candidates=new Phones();
         for(Object d:(Set<?>)get(adapter,"getBondedDevices")){
-            if(TARGET.equalsIgnoreCase(String.valueOf(get(d,"getName")).trim())||
-                TARGET.equalsIgnoreCase(String.valueOf(get(d,"getAlias")).trim())){
-                if(found!=null)return null;
-                found=d;
-            }
+            Object cls=get(d,"getBluetoothClass");
+            int major=cls==null?-1:(Integer)get(cls,"getMajorDeviceClass");
+            String ids=Arrays.toString((Object[])get(d,"getUuids")).toLowerCase(Locale.ROOT);
+            candidates.add(d,(Integer)get(d,"getBondState"),(Integer)get(d,"getType"),major,
+                Objects.toString(get(d,"getName"),""),Objects.toString(get(d,"getAlias"),""),
+                ids.contains("0000111f-0000-1000-8000-00805f9b34fb"),
+                ids.contains("7905f431-b5ce-4e99-a40f-4b1e122d00d0"));
         }
-        return found;
+        selection=candidates.status();
+        return candidates.pick();
+    }
+    static boolean uniqueOwner(Signals s,Object d)throws Exception{
+        if(!s.owned()||!Phones.matches(s.ownerAddress,address(d)))return false;
+        List<?> live=(List<?>)manager.getClass().getMethod("getConnectedDevices",int.class).invoke(manager,7);
+        if(!live.contains(d))return false;
+        for(Object other:live)if(!d.equals(other)&&Phones.matches(s.ownerAddress,address(other)))return false;
+        return true;
     }
     static boolean le(Object d)throws Exception{
         return ((List<?>)manager.getClass().getMethod("getConnectedDevices",int.class).invoke(manager,7)).contains(d);
@@ -68,6 +84,10 @@ public final class Link {
         }finally{proc.destroy();}
     }
     static boolean safe()throws Exception{return check("telephony.registry")&&check("telecom");}
+    static boolean reconnectReady(Object d)throws Exception{
+        Signals s=scan();
+        return s.hfp&&s.idle()&&uniqueOwner(s,d);
+    }
     static final class Ticket extends BluetoothGattCallback implements AutoCloseable {
         volatile int state=-1,code=-1;
         Object handle;
@@ -114,7 +134,8 @@ public final class Link {
     static boolean valid(){return !stop&&feed>=0&&now()-feed<35000;}
     static String bit(boolean b){return b?"1":"0";}
     Ticket ticket;
-    Object paired;
+    Object paired,locked;
+    boolean profile;
     final Policy plan=new Policy();
     void release(){
         if(ticket!=null){ticket.close();ticket=null;}
@@ -122,6 +143,7 @@ public final class Link {
     }
     void emit(String tag,String ble,String nativeApp){
         String helper=ticket==null?"0":ticket.state==2?"2":"1";
+        System.out.println("P "+selection+" "+(profile?"hfp":"ble"));
         System.out.println("R "+tag+" "+ble+" "+nativeApp+" "+helper);
         System.out.flush();
     }
@@ -142,22 +164,29 @@ public final class Link {
                 int rev=revision;
                 String current=mode;
                 if(current.equals("pause")){
-                    unavailable("paused");waitFor(rev,25000);continue;
+                    locked=null;selection="missing";unavailable("paused");waitFor(rev,25000);continue;
                 }
                 boolean auto="auto".equals(current);
-                if(!auto){release();plan.reset();}
+                if(!auto){locked=null;release();plan.reset();}
                 if(!Boolean.TRUE.equals(get(adapter,"isEnabled"))){unavailable("bt_off");return;}
                 if(!enabled()){unavailable("settings");waitFor(rev,30000);continue;}
                 Object d=match();
-                if(d==null){unavailable("no_target");waitFor(rev,45000);continue;}
-                if(paired!=null&&!d.equals(paired)){unavailable("changed");waitFor(rev,30000);continue;}
+                if(d==null){unavailable("multiple".equals(selection)?"multiple":"no_target");waitFor(rev,45000);continue;}
+                if((locked!=null&&!d.equals(locked))||(paired!=null&&!d.equals(paired))){unavailable("changed");waitFor(rev,30000);continue;}
+                address(d);
                 Signals s=scan();
+                profile=s.hfp;
+                if(!s.supported()){unavailable("format");waitFor(rev,45000);continue;}
                 boolean physical=le(d);
                 if(!s.valid()||s.owners>1){
                     unavailable("unknown");waitFor(rev,40000);continue;
                 }
+                if(s.owners>0&&(!physical||!uniqueOwner(s,d))){
+                    unavailable("other_owner");waitFor(rev,25000);continue;
+                }
                 boolean owner=physical&&s.owned();
-                Voice.nativeSession(auto&&owner?d:null);
+                if(auto)locked=d;
+                Voice.nativeSession(auto&&owner&&profile?d:null);
                 String b=bit(physical),m=bit(owner);
                 if(!auto){
                     emit(owner?"online":physical?"partial":"lost",b,m);
@@ -187,6 +216,7 @@ public final class Link {
                 emit(tag,b,m);
                 // Callbacks wake this wait immediately. No wake lock or active BLE scanning.
                 long delay=owner&&active?75000:physical&&!owner?17000:!physical?48000:20000;
+                if(plan.awaitingOwner(time,Voice.requested,idle,active))delay=2000;
                 waitFor(rev,delay);
             }
         }finally{stop=true;Voice.enable(false,"-");release();voice.interrupt();voice.join(2000);}
@@ -194,8 +224,10 @@ public final class Link {
 
     static void init()throws Exception{
         if((Integer)Class.forName("android.os.Process").getMethod("myUid").invoke(null)!=2000)throw new SecurityException();
-        if(!"songyuan".equals(Class.forName("android.os.Build").getField("DEVICE").get(null))||
-                (Integer)Class.forName("android.os.Build$VERSION").getField("SDK_INT").get(null)!=37)throw new UnsupportedOperationException();
+        Class<?> build=Class.forName("android.os.Build"),version=Class.forName("android.os.Build$VERSION");
+        if(!Platform.supports((String)build.getField("BRAND").get(null),
+            (String)version.getField("INCREMENTAL").get(null),version.getField("SDK_INT").getInt(null)))
+            throw new UnsupportedOperationException();
         Class<?> at=Class.forName("android.app.ActivityThread");
         context=Class.forName("android.content.Context");device=Class.forName("android.bluetooth.BluetoothDevice");
         Object sys=at.getMethod("getSystemContext").invoke(at.getMethod("systemMain").invoke(null));

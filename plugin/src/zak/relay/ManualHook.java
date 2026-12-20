@@ -21,10 +21,8 @@ import java.util.UUID;
 
 public final class ManualHook implements IXposedHookLoadPackage {
     private static final String PACKAGE="com.android.bluetooth";
-    private static final String EXPECTED="63c452dc15a76bf49c874ee390c012aa482883461a01cd2c7442854b6326fe0c";
     private static final String BASE="com.android.bluetooth.hfpclient.";
     private static final String OWNER="zak.relay.manual.session";
-    private static final String MODEL="iPhone 17 Pro Max";
     private static boolean loaded;
     private static boolean verified(String path)throws Exception{
         if(path==null||!path.startsWith("/apex/com.android.bt/"))return false;
@@ -35,7 +33,7 @@ public final class ManualHook implements IXposedHookLoadPackage {
         }
         StringBuilder hex=new StringBuilder();
         for(byte b:h.digest())hex.append(Integer.toHexString((b&255)+256).substring(1));
-        return EXPECTED.equals(hex.toString());
+        return Platform.BLUETOOTH_SHA256.equals(hex.toString());
     }
     private static Field field(Class<?> cls,String name)throws Exception{
         Field f=cls.getDeclaredField(name);f.setAccessible(true);return f;
@@ -52,20 +50,18 @@ public final class ManualHook implements IXposedHookLoadPackage {
         throw new NoSuchMethodException(name);
     }
     private static void note(String text){
-        try{Log.i("Redmi-iPhone-Link","v033 "+text);}catch(Throwable ignored){}
+        try{Log.i("Mi-iPhone-Linkenhance","v042 "+text);}catch(Throwable ignored){}
     }
     private static boolean match(BluetoothDevice d){
-        return d!=null&&d.getBondState()==BluetoothDevice.BOND_BONDED&&
-            (MODEL.equalsIgnoreCase(d.getName())||MODEL.equalsIgnoreCase(d.getAlias()));
+        return d!=null&&d.getBondState()==BluetoothDevice.BOND_BONDED;
     }
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p){
         if(!PACKAGE.equals(p.packageName)||p.appInfo==null||p.appInfo.uid!=1002||
-           !"songyuan".equals(Build.DEVICE)||Build.VERSION.SDK_INT!=37||
-           !"OS4.0.9.0.XGNCNXM".equals(Build.VERSION.INCREMENTAL))return;
+           !Platform.relay(Build.BRAND,Build.VERSION.INCREMENTAL,Build.VERSION.SDK_INT))return;
         synchronized(ManualHook.class){
             if(loaded)return;
             try{
-                if(!verified(p.appInfo.sourceDir)){XposedBridge.log("Redmi-iPhone-Link: unsupported Bluetooth build");return;}
+                if(!verified(p.appInfo.sourceDir)){XposedBridge.log("Mi-iPhone-Linkenhance: unsupported Bluetooth build");return;}
                 Class<?> sm=p.classLoader.loadClass(BASE+"HeadsetClientStateMachine");
                 Class<?> handler=p.classLoader.loadClass(BASE+"HeadsetClientStateMachine$Connected");
                 Class<?> call=p.classLoader.loadClass(BASE+"HfpClientCall");
@@ -118,7 +114,7 @@ public final class ManualHook implements IXposedHookLoadPackage {
                             String token=Settings.Global.getString(app.getContentResolver(),Permit.KEY);
                             if(token==null){note("route_too_early_or_disabled");return;}
                             int boot=Settings.Global.getInt(app.getContentResolver(),"boot_count",-1);
-                            if(!Permit.matches(token,boot,SystemClock.elapsedRealtime(),(UUID)id.invoke(c))){
+                            if(!Permit.matches(token,boot,SystemClock.elapsedRealtime(),(UUID)id.invoke(c),d.getAddress())){
                                 note("route_ticket_mismatch");return;
                             }
                             // Restrict the temporary flag to this audio event. Never issue a call command.
@@ -147,7 +143,7 @@ public final class ManualHook implements IXposedHookLoadPackage {
                             String session=Settings.Global.getString(app.getContentResolver(),Permit.SETUP_KEY);
                             long now=SystemClock.elapsedRealtime();
                             int boot=Settings.Global.getInt(app.getContentResolver(),"boot_count",-1);
-                            if(!Permit.watching(session,boot,now))return;
+                            if(!Permit.watching(session,boot,now,d.getAddress()))return;
                             if(answer){
                                 // CALL=1 arrived before the scheduled list refresh. Use the same system
                                 // queue once. Its normal handler removes the older delayed query.
@@ -194,10 +190,10 @@ public final class ManualHook implements IXposedHookLoadPackage {
                 });
                 loaded=true;
                 note("ready");
-                XposedBridge.log("Redmi-iPhone-Link: v033 Bluetooth manual route adapter ready");
+                XposedBridge.log("Mi-iPhone-Linkenhance: v042 Bluetooth manual route adapter ready");
             }catch(Throwable t){
                 note("inactive_"+t.getClass().getSimpleName());
-                XposedBridge.log("Redmi-iPhone-Link: v033 Bluetooth adapter inactive "+t.getClass().getSimpleName());
+                XposedBridge.log("Mi-iPhone-Linkenhance: v042 Bluetooth adapter inactive "+t.getClass().getSimpleName());
             }
         }
     }

@@ -15,7 +15,7 @@ mkdir -p "$build/classes" "$build/dex" ../../outputs
 "$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml -A assets -o "$build/base.apk" "$build/drawable.zip"
 zip -X -j -q "$build/base.apk" "$build/dex/classes.dex"
 "$bt/zipalign" -f 4 "$build/base.apk" "$build/aligned.apk"
-out=../../outputs/Redmi-iPhone-Link-LSPosed-v0.3.3-beta.apk
+out=../../outputs/Mi-iPhone-Linkenhance-LSPosed-v0.4.2-beta.apk
 if [ -z "${ZAK_KEYSTORE:-}" ] || [ -z "${ZAK_PASSWORD_FILE:-}" ]; then
     echo "Unsigned build created in $build. Set ZAK_KEYSTORE and ZAK_PASSWORD_FILE to sign."
     exit 0

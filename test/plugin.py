@@ -1,6 +1,6 @@
 """Host-only test: simulate Bluetooth and LSPosed dispatch. No call or device required."""
 from pathlib import Path
-import tempfile,os,subprocess
+import tempfile,os,subprocess,hashlib
 base=Path(__file__).resolve().parents[1]
 tools=Path(os.environ.get('RELAY_TOOLS',str(base.parent/'work/dev'))).resolve()
 java=os.environ.get('RELAY_JAVA',str(tools/'jre/Contents/Home/bin/java'))
@@ -9,12 +9,12 @@ src={
 'android.util.Log':'''public class Log{public static int i(String tag,String code){return 0;}}''',
 'com.android.bluetooth.hfpclient.StackEvent':'''public class StackEvent{public static final int STACK_EVENT=100,EVENT_TYPE_CALL=9,EVENT_TYPE_AUDIO_STATE_CHANGED=2,EVENT_TYPE_CALLSETUP=10;public int type,valueInt;public android.bluetooth.BluetoothDevice device;}''',
 'com.android.bluetooth.hfpclient.BaseMachine':'''public class BaseMachine{public boolean queued; public int requests; protected final boolean hasMessages(int x){return queued;} public void sendMessage(int x){if(x!=50)throw new AssertionError();requests++;}}''',
-'android.os.Build':'''public class Build{public static String DEVICE="songyuan";public static class VERSION{public static int SDK_INT=37;public static String INCREMENTAL="OS4.0.9.0.XGNCNXM";}}''',
+'android.os.Build':'''public class Build{public static String BRAND="Redmi";public static class VERSION{public static int SDK_INT=37;public static String INCREMENTAL="OS4.0.9.0.XGNCNXM";}}''',
 'android.os.SystemClock':'''public class SystemClock{public static long elapsedRealtime(){return 55;}}''',
 'android.provider.Settings':'''public class Settings{public static class Global{public static String ticket,watch;public static String getString(Object ctx,String name){return name.equals(zak.relay.Permit.KEY)?ticket:watch;} public static int getInt(Object ctx,String name,int fallback){return 26;}}}''',
 'android.app.AndroidAppHelper':'''public class AndroidAppHelper{public static Application currentApplication(){return new Application();}}''',
 'android.app.Application':'''public class Application{public Object getContentResolver(){return this;}}''',
-'android.bluetooth.BluetoothDevice':'''public class BluetoothDevice{public static final int BOND_BONDED=12;public String name="iPhone 17 Pro Max";public int bond=12;public int getBondState(){return bond;}public String getName(){return name;}public String getAlias(){return name;}}''',
+'android.bluetooth.BluetoothDevice':'''public class BluetoothDevice{public static final int BOND_BONDED=12;public String name="iPhone 17 Pro Max";public int bond=12;public String getAddress(){return name.startsWith("iPhone")?"AA:BB:CC:01:02:03":"AA:BB:CC:01:02:04";}public int getBondState(){return bond;}public String getName(){return name;}public String getAlias(){return name;}}''',
 'de.robv.android.xposed.callbacks.XC_LoadPackage':'''public class XC_LoadPackage{public static class LoadPackageParam{public String packageName="com.android.bluetooth";public ClassLoader classLoader=getClass().getClassLoader();public Info appInfo=new Info();}public static class Info{public int uid=1002;public String sourceDir="";}}''',
 'de.robv.android.xposed.IXposedHookLoadPackage':'''public interface IXposedHookLoadPackage{void handleLoadPackage(de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam p);}''',
 'de.robv.android.xposed.XposedBridge':'''public class XposedBridge{public static XC_MethodHook listener;public static void hookMethod(java.lang.reflect.Method m,XC_MethodHook v){listener=v;}public static void log(String x){}}''',
@@ -27,17 +27,25 @@ public boolean mCallActive=true,mAcceptThreeWayCall;public int mAudioState;publi
 public java.util.List<HfpClientCall> getCurrentHFCalls(){return updates;}public HfpClientCall c=new HfpClientCall();public android.bluetooth.BluetoothDevice mDevice=c.phone;public boolean mAcceptCall,mAudioRouteAllowed=true;public java.util.List<HfpClientCall> calls=new java.util.ArrayList<>();public java.util.List<HfpClientCall> getCurrentCalls(){return calls;} public class Connected{public boolean processMessage(android.os.Message m){return true;}}}''',
 'de.robv.android.xposed.Suite':'''import zak.relay.*;import android.provider.Settings.Global;import com.android.bluetooth.hfpclient.*;
 public class Suite {
- static int n;
+ static int n;static final String A="AA:BB:CC:01:02:03";
  static void ok(boolean x){if(!x)throw new AssertionError("failed at "+n);n++;}
  public static void main(String[] args)throws Exception{
    de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam p=new de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam();
    ManualHook hook=new ManualHook();
    p.appInfo.uid=1000;hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
    p.appInfo.uid=1002;p.packageName="android";hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
-   p.packageName="com.android.bluetooth";hook.handleLoadPackage(p);ok(XposedBridge.listener!=null);
+   p.packageName="com.android.bluetooth";
+   android.os.Build.BRAND="Other";hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
+   android.os.Build.BRAND="Xiaomi";android.os.Build.VERSION.INCREMENTAL="OS3.0.0";
+   hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
+   android.os.Build.VERSION.INCREMENTAL="OS4.0.7.0.OTHER";
+   p.appInfo.sourceDir="/unsupported";hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
+   p.appInfo.sourceDir=args[0];hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
+   p.appInfo.sourceDir=args[1];hook.handleLoadPackage(p);ok(XposedBridge.listener!=null);
    for(int i=0;i<20;i++){
      HeadsetClientStateMachine sm=new HeadsetClientStateMachine();HfpClientCall c=sm.c;sm.calls.add(c);
-     int event=3;Global.ticket=Permit.issue(26,50,c.id);
+     if(i==2)c.phone.name="iPhone 13";
+     int event=3;Global.ticket=Permit.issue(26,50,c.id,A);
      switch(i){
         case 0:break;case 1:event=2;break;case 2:event=4;break;
         case 3:event=1;break;case 4:Global.ticket=null;break;case 5:c.multi=true;break;
@@ -62,14 +70,14 @@ public class Suite {
      e.type=10;e.valueInt=2;e.device=sm.mDevice;m.obj=e;
      XC_MethodHook.MethodHookParam a=new XC_MethodHook.MethodHookParam();
      a.thisObject=sm.new Connected();a.args=new Object[]{m};
-     Global.watch=Permit.setup(26,50);Global.ticket=null;
+     Global.watch=Permit.setup(26,50,A);Global.ticket=null;
      switch(i){
         case 0:break;case 1:sm.mCallActive=false;break;case 2:Global.watch=null;break;
         case 3:sm.queued=true;break;case 4:sm.calls.add(sm.c);break;case 5:sm.updates.add(sm.c);break;
         case 6:sm.mAudioState=2;break;case 7:sm.mAcceptThreeWayCall=true;break;case 8:sm.mAcceptCall=true;break;
         case 9:e.device=new android.bluetooth.BluetoothDevice();break;case 10:e.type=9;break;
         case 11:e.valueInt=1;break;case 12:e.valueInt=3;break;case 13:m.what=50;break;
-        case 14:a.thrown=true;break;case 15:a.handled=false;break;case 16:Global.watch=Permit.setup(25,50);break;
+        case 14:a.thrown=true;break;case 15:a.handled=false;break;case 16:Global.watch=Permit.setup(25,50,A);break;
         case 17:sm.mAudioRouteAllowed=false;break;case 18:sm.mDevice.name="not target";break;
      }
      for(int repeat=0;repeat<2;repeat++){
@@ -85,7 +93,7 @@ public class Suite {
      e.type=9;e.valueInt=1;e.device=sm.mDevice;m.obj=e;
      XC_MethodHook.MethodHookParam a=new XC_MethodHook.MethodHookParam();
      a.thisObject=sm.new Connected();a.args=new Object[]{m};
-     Global.watch=Permit.setup(26,50);Global.ticket=null;
+     Global.watch=Permit.setup(26,50,A);Global.ticket=null;
      switch(i){
         case 0:break;case 1:sm.c.state=2;break;case 2:sm.queued=false;break;
         case 3:sm.c.state=0;break;case 4:sm.c.state=4;break;case 5:sm.c.multi=true;break;
@@ -95,7 +103,7 @@ public class Suite {
         case 14:sm.mAcceptThreeWayCall=true;break;case 15:sm.mAcceptCall=true;break;
         case 16:sm.mAudioRouteAllowed=false;break;case 17:sm.mAudioState=2;break;case 18:Global.watch=null;break;
         case 19:e.device=new android.bluetooth.BluetoothDevice();break;case 20:sm.c.phone=e.device=new android.bluetooth.BluetoothDevice();break;
-        case 21:Global.watch=Permit.setup(25,50);break;case 22:sm.mDevice.name="other";break;
+        case 21:Global.watch=Permit.setup(25,50,A);break;case 22:sm.mDevice.name="other";break;
      }
      for(int repeat=0;repeat<2;repeat++){
         XposedBridge.listener.beforeHookedMethod(a);XposedBridge.listener.afterHookedMethod(a);
@@ -104,7 +112,7 @@ public class Suite {
      if(i==0){
        sm.c.id=java.util.UUID.randomUUID();XposedBridge.listener.afterHookedMethod(a);ok(sm.requests==2);
        sm.c.state=0;e.type=2;e.valueInt=3;XposedBridge.listener.beforeHookedMethod(a);ok(!sm.mAcceptCall);
-       Global.ticket=Permit.issue(26,50,sm.c.id);
+       Global.ticket=Permit.issue(26,50,sm.c.id,A);
        XposedBridge.listener.beforeHookedMethod(a);ok(sm.mAcceptCall);
        XposedBridge.listener.afterHookedMethod(a);ok(!sm.mAcceptCall);
      }
@@ -118,8 +126,14 @@ with tempfile.TemporaryDirectory() as tmp:
     for cls,s in src.items():
         path=td/(cls.split('.')[-1]+'.java');path.write_text('package '+cls.rsplit('.',1)[0]+';\n'+s)
     code=(base/'plugin/src/zak/relay/ManualHook.java').read_text()
-    # Host does not have the vendor APK. Substitute a fixture path for the build check only.
-    (td/'ManualHook.java').write_text(code.replace('if(!verified(p.appInfo.sourceDir))','if(!p.appInfo.sourceDir.isEmpty())'))
+    # The production verifier reads a synthetic component in a temporary fixture directory.
+    good=td/'good.apk';bad=td/'other.apk'
+    good.write_bytes(b'fixture known build');bad.write_bytes(b'other build')
+    code=code.replace('"/apex/com.android.bt/"','"'+str(td)+'/"')
+    platform=(base/'shared/zak/relay/Platform.java').read_text()
+    platform=platform.replace('63c452dc15a76bf49c874ee390c012aa482883461a01cd2c7442854b6326fe0c',hashlib.sha256(good.read_bytes()).hexdigest())
+    (td/'Platform.java').write_text(platform)
+    (td/'ManualHook.java').write_text(code)
     cmd=[java,'-jar',str(tools/'ecj.jar'),'-proc:none','-source','1.8','-target','1.8','-encoding','UTF-8','-d',str(td),str(base/'shared/zak/relay/Permit.java')]+[str(x) for x in td.glob('*.java')]
     subprocess.run(cmd,check=True)
-    subprocess.run([java,'-cp',str(td),'de.robv.android.xposed.Suite'],check=True)
+    subprocess.run([java,'-cp',str(td),'de.robv.android.xposed.Suite',str(bad),str(good)],check=True)

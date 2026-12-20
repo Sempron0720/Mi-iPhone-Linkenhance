@@ -1,6 +1,6 @@
 id=songyuan_relay
-name=Redmi-iPhone-Link
-version=v0.3.3-beta
-versionCode=303
-author=Zak
-description=为 REDMI K100 Pro Max 保持 iPhone 低功耗蓝牙连接，支持自动回连、即时复检、最近连接记录和只读观察。
+name=Mi-iPhone-Linkenhance
+version=v0.4.2-beta
+versionCode=402
+author=Sempron闪龙
+description=小米 / REDMI · 澎湃 OS 4 互联保活，自动识别已配对的 iPhone。蓝牙组件匹配时可选手动通话接力。

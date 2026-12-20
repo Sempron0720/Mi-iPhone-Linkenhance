@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Redmi-iPhone-Link</title>
+<title>Mi-iPhone-Linkenhance</title>
 <style>
 :root{--bg:#f3f5f9;--card:white;--ink:#14233d;--muted:#55657c;--accent:#215ecc;--tint:#e5efff;--line:#dce3ee;--ok:#007456;--warning:#955100;--shadow:0 6px 25px #233c6108}
 @media(prefers-color-scheme:dark){:root{--bg:#0d121c;--card:#181f2e;--ink:#eef4ff;--muted:#a4b3ca;--accent:#8cb8ff;--tint:#203759;--line:#31405a;--ok:#5cddad;--warning:#ffc680;--shadow:none}}
@@ -64,15 +64,17 @@ header{margin-bottom:12px}h1{font-size:25px}
 #recent{font-size:13px;margin-top:8px;color:var(--muted)}
 [hidden]{display:none!important}
 dialog p{font-size:14px;line-height:1.65}
-header h1{font-size:clamp(16px,5.6vw,24px);letter-spacing:-.025em;white-space:nowrap}header small{font-size:clamp(10px,3vw,13px)}#refresh{flex-shrink:0;white-space:nowrap}@media(max-width:350px){header{gap:4px}header small{font-size:10px}#refresh{padding:0 8px}}
+header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:nowrap}header small{font-size:clamp(10px,3vw,13px)}#refresh{flex-shrink:0;white-space:nowrap}@media(max-width:350px){header h1{font-size:4.75vw}header{gap:4px}header small{font-size:10px}#refresh{padding:0 8px}}
+#compat{margin:3px 0 5px;font-size:13px;font-weight:550}
+#compat.match{color:var(--ok)}#compat.warn{color:var(--warning)}
 </style></head>
 <body><main>
-<header><div><h1>Redmi-iPhone-Link</h1><small>连接守护 · REDMI K100 Pro Max</small></div><button id="refresh">立即复检</button></header>
+<header><div><h1>Mi-iPhone-Linkenhance</h1><small>澎湃 OS 4 · 互联保活</small></div><button id="refresh">立即复检</button></header>
 <section class="card" aria-live="polite" id="panel">
 <div class="nodes" aria-hidden="true">
 <div class="endpoint"><svg class="phone" viewBox="0 0 34 44"><rect x="5" y="2" width="24" height="40" rx="6"/><path d="M14 6h6M14 38h6"/></svg>iPhone</div>
 <div class="bridge"><svg viewBox="0 0 24 24"><path d="m5 6 13 12-6 4V2l6 4L5 18"/></svg></div>
-<div class="endpoint"><svg class="phone" viewBox="0 0 34 44"><rect x="5" y="2" width="24" height="40" rx="4"/><circle cx="17" cy="6" r=".6"/><path d="M13 38h8"/></svg>红米</div>
+<div class="endpoint"><svg class="phone" viewBox="0 0 34 44"><rect x="5" y="2" width="24" height="40" rx="4"/><circle cx="17" cy="6" r=".6"/><path d="M13 38h8"/></svg>本机</div>
 </div>
 <strong id="state">正在读取状态</strong><p id="hint" class="muted">请稍候</p>
 <div class="pairs">
@@ -83,8 +85,9 @@ header h1{font-size:clamp(16px,5.6vw,24px);letter-spacing:-.025em;white-space:no
 </section>
 <section class="card" id="manual">
 <div class="line"><strong>手动通话接力</strong><button id="enable" aria-label="手动通话接力" role="switch" aria-checked="false" disabled></button></div>
+<div id="compat" class="muted">正在检查系统蓝牙组件</div>
 <p id="voiceHint">可选功能，需单独启用 LSPosed 插件。</p>
-<button id="take" hidden disabled>本次转到红米</button>
+<button id="take" hidden disabled>转到本机</button>
 <p id="info" hidden role="status"></p></section>
 <h2>连接模式</h2>
 <div class="modes">
@@ -92,12 +95,12 @@ header h1{font-size:clamp(16px,5.6vw,24px);letter-spacing:-.025em;white-space:no
 <button disabled class="choice" data-mode="watch" aria-pressed="false"><i></i><span><strong>只观察</strong><span class="muted">释放辅助连接，继续查看小米原生连接状态。</span></span></button>
 <button disabled class="choice" data-mode="pause" aria-pressed="false"><i></i><span><strong>暂停守护</strong><span class="muted">停止检测与辅助重连，保留系统自己的连接。</span></span></button>
 </div>
-<details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 32 次变化。记录时间取自红米。</small></details>
-<p class="note">这里显示红米端的状态。若 iPhone 仍提示未连接，请打开一次「小米互联服务」。模块不读取通知正文。</p>
-<footer>Zak　·　iPhone 17 Pro Max　·　v0.3.3 β</footer></main>
+<details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 32 次变化。记录时间取自本机。</small></details>
+<p class="note">这里显示本机的状态。若 iPhone 仍提示未连接，请打开一次「小米互联服务」。模块不读取通知正文。</p>
+<footer>Sempron闪龙　·　Mi-iPhone-Linkenhance 0.4.2 β</footer></main>
 <dialog id="consent"><h2>启用手动通话接力？</h2>
-<p>先安装「Redmi-iPhone-Link · 通话接力」，在 LSPosed 中只勾选蓝牙（com.android.bluetooth）并重启。</p>
-<p>开启后，红米会提前连接通话控制，可能亮屏。iPhone 拨号接通后，等按钮可用再手动选择本次转接。若系统自行改变语音路径，也可能将声音送到红米。请留意通话隐私。</p>
+<p>先安装「Mi-iPhone-Linkenhance · 通话接力」，在 LSPosed 中只勾选蓝牙（com.android.bluetooth）并重启。</p>
+<p>开启后，本机会提前连接通话控制，可能亮屏。iPhone 拨号接通后，等按钮可用再手动选择本次转接。若系统自行改变语音路径，也可能将声音送到本机。请留意通话隐私。</p>
 <p>每次只对当前单路通话临时授权。不处理来电，不启动录音。只观察或暂停会关闭此选项。</p>
 <div class="actions"><button id="cancel">取消</button><button id="agree">已启用插件</button></div></dialog>
 <script src="control.js"></script></body></html>

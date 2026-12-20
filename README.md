@@ -1,19 +1,20 @@
-# Redmi-iPhone-Link
+# Mi-iPhone-Linkenhance
 
-小米互联保活 · iPhone 通话接力 · 红米系统自动录音
+**小米互联保活 · iPhone 通话接力 · 小米系统自动录音**
 
-- **互联保活**　两台手机断开后重新靠近，红米会自动尝试重连蓝牙，帮助恢复小米互联的电话和通知同步。
-- **在红米上接打电话**　iPhone 来电可直接在红米上接听。用 iPhone 拨号时，附近的红米会亮屏显示通话界面。对方接通后，在 iPhone 点「音频 → 红米」，就能用红米听和说。
-- **系统自动录音**　提前在红米「电话」里开启「自动录音」。通话转到红米后，由红米系统按设置录音。声音留在 iPhone 时，红米无法录下完整的双向通话。
+Sempron闪龙 · 0.4.2 Beta
 
-**0.3.3 Beta** 缩短了接通后等待转接的时间。
+- **互联保活**　两台手机重新靠近时，自动尝试恢复低功耗蓝牙连接，帮助小米互联恢复电话和通知同步。
+- **通话接力**　iPhone 来电可通过小米互联在小米或红米上接听。启用接力后，用 iPhone 拨号，附近的小米或红米可以亮屏显示通话界面。接通后在 iPhone 点「音频」选择这台手机，或在模块 WebUI 点「转到本机」。
+- **系统自动录音**　先在小米或红米的「电话」里开启自动录音，切过来的通话由系统按设置录音。声音留在 iPhone 时，本机无法录下完整的双方声音。
 
-## 安装
+## 0.4.2 Beta
 
-仅适配 **REDMI K100 Pro Max**（澎湃 OS `4.0.9.0.XGNCNXM`）和 **iPhone 17 Pro Max**。先完成小米互联配对并开启通知同步。
+面向原生支持小米互联通话流转的澎湃 OS 4 小米及 REDMI 手机。自动识别已配对的 iPhone，不再限定机型。本版缩短了蓝牙断线重连后，等待「通话控制已连接」的时间。
 
-1. **互联保活**　用 KernelSU 安装 [主模块 ZIP](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/download/v0.3.3-beta/Redmi-iPhone-Link-v0.3.3-beta.zip)。
-2. **通话接力**　另装 [同版 LSPosed 插件 APK](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/download/v0.3.3-beta/Redmi-iPhone-Link-LSPosed-v0.3.3-beta.apk)，作用域只选「蓝牙」`com.android.bluetooth`。
-3. 重启红米并解锁，在模块 WebUI 选「自动保连」。需要接力时再开启「手动通话接力」，等页面显示「通话控制已连接」。
+1. **保活**　完成小米互联配对并开启通知同步。在 KernelSU 安装 `Mi-iPhone-Linkenhance-v0.4.2-beta.zip`，重启解锁，在 WebUI 选择「自动保连」。
+2. **接力**　蓝牙组件匹配时，选装 0.4.2 Beta 的 LSPosed 插件，作用域只选「蓝牙」`com.android.bluetooth`。重启解锁后开启「手动通话接力」。从旧版升级时，请同时覆盖安装 ZIP 和 APK，重启一次后重新开启接力。
 
-[下载 0.3.3 Beta](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/tag/v0.3.3-beta) · [使用与回退](使用说明.md) · [构建与测试](BUILD.md) · Zak
+**兼容范围**　不同机型需实测。当前仅核验过一种系统蓝牙组件，未匹配时只尝试保活。0.4.1 在 REDMI K100 Pro Max 与 iPhone 17 Pro Max 上验证了来电接听、手动转接和系统双向录音。0.4.2 只调整回连等待。
+
+[使用与回退](使用说明.md) · [构建与测试](BUILD.md)

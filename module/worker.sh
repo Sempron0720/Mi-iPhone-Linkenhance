@@ -15,4 +15,4 @@ trap 'exit 1' INT TERM HUP
 /system/bin/dd bs=1 count="$SIZE" of="$tmp/link.jar" 2>/dev/null
 [ "$(/system/bin/stat -c %s "$tmp/link.jar")" = "$SIZE" ] || exit 2
 /system/bin/chmod 400 "$tmp/link.jar"
-CLASSPATH="$tmp/link.jar" /system/bin/app_process /system/bin --nice-name=redmi.milink Link "${PROBE:-run}"
+CLASSPATH="$tmp/link.jar" /system/bin/app_process /system/bin --nice-name=mi.iphonelinkenhance Link "${PROBE:-run}"

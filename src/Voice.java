@@ -9,7 +9,7 @@ final class Voice implements Runnable {
     static volatile boolean requested;
     static volatile String tap="-";
     static volatile Object peer;
-    static volatile long tapAt,confirmed;
+    static volatile long tapAt,confirmed,sessionId;
     static final String KEY=Permit.KEY;
     static void enable(boolean mode,String click){
         requested=mode;
@@ -20,7 +20,11 @@ final class Voice implements Runnable {
     }
     static boolean selected(){return requested&&"auto".equals(Link.mode)&&Link.valid();}
     static boolean available(){return selected()&&peer!=null&&Link.now()-confirmed<115000;}
-    static void nativeSession(Object d){peer=d;confirmed=Link.now();}
+    static void nativeSession(Object d){
+        // Only the Link worker publishes native sessions. Refreshes keep the same ID.
+        if(d!=null&&!d.equals(peer))sessionId++;
+        confirmed=Link.now();peer=d;
+    }
     static Object op(Object p,String name,Object d)throws Exception{return p.getClass().getMethod(name,Link.device).invoke(p,d);}
     static String setting(String...args)throws Exception{
         List<String> a=new ArrayList<>(Arrays.asList("/system/bin/settings"));
@@ -32,10 +36,11 @@ final class Voice implements Runnable {
         }finally{p.destroy();}
     }
     static long elapsed()throws Exception{return (Long)Class.forName("android.os.SystemClock").getMethod("elapsedRealtime").invoke(null);}
-    Object proxy;
+    Object proxy, bound;
     volatile boolean lost;
     int profileId;
-    long next,readyAt,refreshed,lastMessage,checking,attempted;
+    long readyAt,refreshed,lastMessage,checking,attempted;
+    long probeAt,probeDelay,probeSession,requestAt,requestSession,fastAt;
     int boot=-1;
     UUID current;
     String activeToken="-",lease=null,previous="",result="";
@@ -57,7 +62,7 @@ final class Voice implements Runnable {
         }
         if(boot<0)boot=Integer.parseInt(setting("get","global","boot_count"));
         if(boot<0||!available())return;
-        watch=Permit.setup(boot,t);
+        watch=Permit.setup(boot,t,Link.address(d));
         setting("put","global",Permit.SETUP_KEY,watch);
         if(!watch.equals(setting("get","global",Permit.SETUP_KEY))){unwatch();throw new IOException();}
         watchAt=t;
@@ -97,7 +102,7 @@ final class Voice implements Runnable {
         if(old!=null)try{if(old.equals(setting("get","global",KEY)))setting("delete","global",KEY);}catch(Throwable ignored){}
     }
     void close(){
-        clear();unwatch();
+        clear();unwatch();bound=null;
         Object p=proxy;proxy=null;
         if(p!=null)try{
             Link.adapter.getClass().getMethod("closeProfileProxy",int.class,Class.forName("android.bluetooth.BluetoothProfile"))
@@ -125,25 +130,42 @@ final class Voice implements Runnable {
         if(!Permit.eligible(calls.size(),out,state,multi,(Boolean)op(proxy,"getAudioRouteAllowed",d)))return null;
         return (UUID)Link.get(c,"getUUID");
     }
+    void reconnect(Object d)throws Exception{
+        long t=elapsed(),session=sessionId;
+        // One early request per minute after MiLink returns, never on a routine refresh.
+        if(t<requestAt&&(session==requestSession||t<fastAt))return;
+        if(session==probeSession&&t<probeAt)return;
+        // Failed checks are not HFP requests. Back off if the phone stays busy.
+        probeDelay=session!=probeSession||probeDelay==0?4000:Math.min(60000,probeDelay*2);
+        probeSession=session;probeAt=t+probeDelay;
+        List<?> all=(List<?>)Link.get(proxy,"getConnectedDevices");
+        if(all==null||!all.isEmpty()||!d.equals(Link.match())||!Link.le(d)||!Link.enabled()||
+            !Link.reconnectReady(d)||!Link.safe()||!Link.le(d)||lost||
+            !Integer.valueOf(100).equals(op(proxy,"getConnectionPolicy",d))||
+            !Integer.valueOf(0).equals(op(proxy,"getConnectionState",d))||
+            !available()||!d.equals(peer)||session!=sessionId)return;
+        t=elapsed();
+        fastAt=t+(t<requestAt?60000:6000);
+        requestAt=t+60000;requestSession=session;
+        probeDelay=probeAt=0;
+        op(proxy,"connect",d);
+    }
     void check()throws Exception{
         setup=false;
         if(!available()){close();emit(selected()?"waiting":"off");return;}
         Object d=peer;
         if(d==null)return;
-        if(lost)close();
+        if(lost||bound!=null&&!bound.equals(d))close();
+        bound=d;
         if(proxy==null&&!bind()){emit("error");return;}
         if(!Integer.valueOf(100).equals(op(proxy,"getConnectionPolicy",d))){clear();unwatch();emit("blocked");return;}
         int conn=(Integer)op(proxy,"getConnectionState",d);
         if(conn!=2){
             clear();unwatch();emit("connecting");
-            if(conn!=0||Link.now()<next)return;
-            next=Link.now()+60000;
-            List<?> all=(List<?>)Link.get(proxy,"getConnectedDevices");
-            if(all!=null&&all.isEmpty()&&d.equals(Link.match())&&Link.le(d)&&Link.enabled()&&Link.scan().idle()&&
-                Link.safe()&&available()&&d.equals(peer)&&Integer.valueOf(0).equals(op(proxy,"getConnectionState",d)))
-                op(proxy,"connect",d);
+            if(conn==0)reconnect(d);
             return;
         }
+        probeDelay=probeAt=0;
         UUID id=active(d);
         if(id==null){
             clear();
@@ -166,7 +188,7 @@ final class Voice implements Runnable {
         if(lease==null||t-refreshed>=35000){
             if(boot<0)boot=Integer.parseInt(setting("get","global","boot_count"));
             if(boot<0||!available()||!id.equals(active(d))){clear();emit("blocked");return;}
-            lease=Permit.issue(boot,elapsed(),id);
+            lease=Permit.issue(boot,elapsed(),id,Link.address(d));
             setting("put","global",KEY,lease);
             if(!lease.equals(setting("get","global",KEY))){clear();emit("error");return;}
             refreshed=t;
