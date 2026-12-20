@@ -1,0 +1,13 @@
+/build/
+/module/link.jar
+__pycache__/
+*.pyc
+.DS_Store
+*.p12
+*.pass
+*.pem
+*.jks
+*.keystore
+*.log
+*.apk
+*.zip

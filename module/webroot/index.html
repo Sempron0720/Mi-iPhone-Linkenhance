@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Redmi-iPhone-Link</title>
+<style>
+:root{--bg:#f3f5f9;--card:white;--ink:#14233d;--muted:#55657c;--accent:#215ecc;--tint:#e5efff;--line:#dce3ee;--ok:#007456;--warning:#955100;--shadow:0 6px 25px #233c6108}
+@media(prefers-color-scheme:dark){:root{--bg:#0d121c;--card:#181f2e;--ink:#eef4ff;--muted:#a4b3ca;--accent:#8cb8ff;--tint:#203759;--line:#31405a;--ok:#5cddad;--warning:#ffc680;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:510px;margin:auto;padding:calc(24px + env(safe-area-inset-top)) 19px calc(30px + env(safe-area-inset-bottom))}
+header,.line,.nodes,.endpoint,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin:0 2px 20px}h1{font-size:27px;margin:0 0 3px;letter-spacing:.02em}small,.muted{color:var(--muted);font-size:13px}
+button{font:inherit;color:inherit;background:var(--card);border:0;cursor:pointer;min-height:46px;border-radius:16px}button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button:disabled{opacity:.65;cursor:default}
+#refresh{padding:0 14px;background:transparent;color:var(--accent);font-size:14px;border:1px solid var(--line)}
+.card,dialog{padding:19px;border-radius:23px;background:var(--card);box-shadow:var(--shadow)}
+.nodes{max-width:330px;margin:0 auto 17px;color:var(--accent)}.endpoint{flex-direction:column;gap:5px;min-width:68px;font-size:13px;color:var(--ink)}
+svg{fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;display:block}
+.phone{width:36px;height:42px;color:var(--accent)}
+.bridge{flex:1;display:flex;align-items:center;gap:6px;margin-top:-27px;color:var(--muted)}.bridge:before,.bridge:after{content:"";flex:1;border-bottom:2px dotted currentColor;opacity:.6}
+.bridge svg{width:24px;height:24px}
+[data-level="ok"] .bridge,[data-level="ok"] #state{color:var(--ok)}[data-level="warn"] #state{color:var(--warning)}
+#state{font-size:17px;font-weight:650;text-align:center;display:block;border-top:1px solid var(--line);padding-top:15px}
+#hint{margin:5px 0 0;text-align:center}
+h2{font-size:16px;margin:24px 3px 11px}
+.modes{display:grid;gap:10px}
+.choice{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:15px 14px;border-radius:18px;border:1.5px solid transparent;box-shadow:var(--shadow)}
+.choice[aria-pressed="true"]{background:var(--tint);border-color:var(--accent)}
+.choice span{display:block}.choice strong{display:block;font-size:16px;font-weight:620;margin-bottom:4px}
+.choice i{width:19px;height:19px;border-radius:50%;border:1.5px solid var(--muted);flex:none}
+.choice[aria-pressed="true"] i{border:5.5px solid var(--accent)}
+.note{font-size:13px;margin:18px 4px 12px;color:var(--muted)}footer{font-size:12px;text-align:center;padding-top:12px;color:var(--muted)}
+dialog{max-width:min(90%,390px);border:1px solid var(--line);color:var(--ink);padding:23px}
+dialog h2{margin:0 0 10px;font-size:19px}dialog::backdrop{background:#08172e83}
+.actions{margin-top:20px}.actions button{flex:1;background:var(--bg);font-weight:550}.actions button:last-child{background:#215ecc;color:white}
+
+main{padding-top:calc(18px + env(safe-area-inset-top))}
+h1{font-size:26px}header{margin-bottom:15px}.nodes{margin-bottom:14px}
+.card{padding:17px 19px}.choice{padding:13px 14px}.choice strong{font-size:15px}
+h2{margin-top:18px}.pairs{margin-top:15px;padding-top:10px;border-top:1px solid var(--line)}
+.line{font-size:14px;padding:4px 0}.line b{font-weight:520}.ok{color:var(--ok)}.off{color:var(--muted)}
+#stamp{display:block;font-size:12px;text-align:center;color:var(--muted);margin-top:8px}
+details{padding:14px 16px!important;margin-top:14px}
+summary{font-weight:600;cursor:pointer;font-size:15px}
+#events{margin-top:10px}.when{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#events .line{border-top:1px solid var(--line);padding:9px 0;font-size:13px}
+
+header{margin-bottom:12px}h1{font-size:25px}
+.card{padding:16px 17px}.choice{padding:12px 14px}.choice i{height:18px;width:18px}
+#refresh{font-size:13px;padding:0 12px}
+#manual{margin-top:12px}#manual strong{font-size:16px}
+#voiceHint,#info{font-size:13px;margin:6px 0 0;color:var(--muted)}
+#info{padding:7px 0;color:var(--warning)}
+#manual button[role=switch]{min-height:30px;height:30px;width:52px;border-radius:24px;background:var(--muted);position:relative;padding:0;flex-shrink:0}
+#manual button[role=switch]::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:white;top:3px;left:3px}
+#manual button[aria-checked=true]{background:#225fd2}
+#manual button[aria-checked=true]::after{left:25px}
+#take{background:#1c5ed6;color:white;border-radius:13px;width:100%;margin-top:13px;font-size:16px;font-weight:650}
+#take:disabled{background:var(--line);color:var(--muted)}
+#recent{font-size:13px;margin-top:8px;color:var(--muted)}
+[hidden]{display:none!important}
+dialog p{font-size:14px;line-height:1.65}
+header h1{font-size:clamp(16px,5.6vw,24px);letter-spacing:-.025em;white-space:nowrap}header small{font-size:clamp(10px,3vw,13px)}#refresh{flex-shrink:0;white-space:nowrap}@media(max-width:350px){header{gap:4px}header small{font-size:10px}#refresh{padding:0 8px}}
+</style></head>
+<body><main>
+<header><div><h1>Redmi-iPhone-Link</h1><small>连接守护 · REDMI K100 Pro Max</small></div><button id="refresh">立即复检</button></header>
+<section class="card" aria-live="polite" id="panel">
+<div class="nodes" aria-hidden="true">
+<div class="endpoint"><svg class="phone" viewBox="0 0 34 44"><rect x="5" y="2" width="24" height="40" rx="6"/><path d="M14 6h6M14 38h6"/></svg>iPhone</div>
+<div class="bridge"><svg viewBox="0 0 24 24"><path d="m5 6 13 12-6 4V2l6 4L5 18"/></svg></div>
+<div class="endpoint"><svg class="phone" viewBox="0 0 34 44"><rect x="5" y="2" width="24" height="40" rx="4"/><circle cx="17" cy="6" r=".6"/><path d="M13 38h8"/></svg>红米</div>
+</div>
+<strong id="state">正在读取状态</strong><p id="hint" class="muted">请稍候</p>
+<div class="pairs">
+<div class="line">iPhone 低功耗蓝牙<b id="ble">—</b></div>
+<div class="line">小米互联服务连接<b id="owner">—</b></div>
+<div class="line">辅助连接<b id="helper">—</b></div>
+</div><span id="stamp"></span>
+</section>
+<section class="card" id="manual">
+<div class="line"><strong>手动通话接力</strong><button id="enable" aria-label="手动通话接力" role="switch" aria-checked="false" disabled></button></div>
+<p id="voiceHint">可选功能，需单独启用 LSPosed 插件。</p>
+<button id="take" hidden disabled>本次转到红米</button>
+<p id="info" hidden role="status"></p></section>
+<h2>连接模式</h2>
+<div class="modes">
+<button disabled class="choice" data-mode="auto" aria-pressed="false"><i></i><span><strong>自动保连</strong><span class="muted">离开后回到附近，让蓝牙系统尝试重新连接这台 iPhone。</span></span></button>
+<button disabled class="choice" data-mode="watch" aria-pressed="false"><i></i><span><strong>只观察</strong><span class="muted">释放辅助连接，继续查看小米原生连接状态。</span></span></button>
+<button disabled class="choice" data-mode="pause" aria-pressed="false"><i></i><span><strong>暂停守护</strong><span class="muted">停止检测与辅助重连，保留系统自己的连接。</span></span></button>
+</div>
+<details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 32 次变化。记录时间取自红米。</small></details>
+<p class="note">这里显示红米端的状态。若 iPhone 仍提示未连接，请打开一次「小米互联服务」。模块不读取通知正文。</p>
+<footer>Zak　·　iPhone 17 Pro Max　·　v0.3.3 β</footer></main>
+<dialog id="consent"><h2>启用手动通话接力？</h2>
+<p>先安装「Redmi-iPhone-Link · 通话接力」，在 LSPosed 中只勾选蓝牙（com.android.bluetooth）并重启。</p>
+<p>开启后，红米会提前连接通话控制，可能亮屏。iPhone 拨号接通后，等按钮可用再手动选择本次转接。若系统自行改变语音路径，也可能将声音送到红米。请留意通话隐私。</p>
+<p>每次只对当前单路通话临时授权。不处理来电，不启动录音。只观察或暂停会关闭此选项。</p>
+<div class="actions"><button id="cancel">取消</button><button id="agree">已启用插件</button></div></dialog>
+<script src="control.js"></script></body></html>
