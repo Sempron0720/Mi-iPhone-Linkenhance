@@ -4,6 +4,8 @@
 
 Sempron闪龙 · 0.4.2 Beta
 
+[下载 KernelSU 主模块 ZIP](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/download/v0.4.2-beta/Mi-iPhone-Linkenhance-v0.4.2-beta.zip) · [下载 LSPosed 插件 APK](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/download/v0.4.2-beta/Mi-iPhone-Linkenhance-LSPosed-v0.4.2-beta.apk) · [发布说明与校验文件](https://github.com/Sempron0720/Redmi-iPhone-Link/releases/tag/v0.4.2-beta)
+
 - **互联保活**　两台手机重新靠近时，自动尝试恢复低功耗蓝牙连接，帮助小米互联恢复电话和通知同步。
 - **通话接力**　iPhone 来电可通过小米互联在小米或红米上接听。启用接力后，用 iPhone 拨号，附近的小米或红米可以亮屏显示通话界面。接通后在 iPhone 点「音频」选择这台手机，或在模块 WebUI 点「转到本机」。
 - **系统自动录音**　先在小米或红米的「电话」里开启自动录音，切过来的通话由系统按设置录音。声音留在 iPhone 时，本机无法录下完整的双方声音。
