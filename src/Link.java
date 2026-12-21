@@ -16,6 +16,9 @@ public final class Link {
         return a;
     }
     static Object match()throws Exception{
+        return match(null);
+    }
+    static Object match(Signals known)throws Exception{
         Phones candidates=new Phones();
         for(Object d:(Set<?>)get(adapter,"getBondedDevices")){
             Object cls=get(d,"getBluetoothClass");
@@ -27,6 +30,14 @@ public final class Link {
                 ids.contains("7905f431-b5ce-4e99-a40f-4b1e122d00d0"));
         }
         selection=candidates.status();
+        Object canonical=candidates.pairedIdentity();
+        if(canonical!=null&&(candidates.cached()||uniqueTransport(known==null?scan():known,canonical))){
+            selection="auto";return canonical;
+        }
+        Object uncached=candidates.needsOwner();
+        if(uncached!=null&&uniqueOwner(known==null?scan():known,uncached)){
+            selection="auto";return uncached;
+        }
         return candidates.pick();
     }
     static boolean uniqueOwner(Signals s,Object d)throws Exception{
@@ -35,6 +46,35 @@ public final class Link {
         if(!live.contains(d))return false;
         for(Object other:live)if(!d.equals(other)&&Phones.matches(s.ownerAddress,address(other)))return false;
         return true;
+    }
+    // A dual-mode iPhone may have a private LE address and a second, public HFP
+    // record. Trust only a bonded pair whose OS identity resolves to that HFP address.
+    static boolean samePhone(Object low,Object phone){
+        if(low==null||phone==null)return false;
+        if(low.equals(phone))return true;
+        try{
+            String id=address(phone);
+            return !id.equalsIgnoreCase("FF:FF:FF:FF:FF:FF")&&
+                Integer.valueOf(12).equals(get(low,"getBondState"))&&
+                Integer.valueOf(12).equals(get(phone,"getBondState"))&&
+                id.equalsIgnoreCase((String)get(low,"getIdentityAddress"))&&
+                id.equalsIgnoreCase((String)get(phone,"getIdentityAddress"));
+        }catch(Exception unsupported){return false;}
+    }
+    static Object transport(Signals s,Object phone,Object previous)throws Exception{
+        if(phone==null)return null;
+        if(s.owners==0)return samePhone(previous,phone)?previous:phone;
+        if(!s.owned())return null;
+        Object owner=null;
+        for(Object d:(Set<?>)get(adapter,"getBondedDevices")){
+            if(!Phones.matches(s.ownerAddress,address(d)))continue;
+            if(owner!=null)return null;
+            owner=d;
+        }
+        return samePhone(owner,phone)&&uniqueOwner(s,owner)?owner:null;
+    }
+    static boolean uniqueTransport(Signals s,Object phone)throws Exception{
+        return s.owned()&&transport(s,phone,null)!=null;
     }
     static boolean le(Object d)throws Exception{
         return ((List<?>)manager.getClass().getMethod("getConnectedDevices",int.class).invoke(manager,7)).contains(d);
@@ -84,9 +124,17 @@ public final class Link {
         }finally{proc.destroy();}
     }
     static boolean safe()throws Exception{return check("telephony.registry")&&check("telecom");}
-    static boolean reconnectReady(Object d)throws Exception{
+    static boolean reconnectReady(Object d,Voice voice,Object phone)throws Exception{
         Signals s=scan();
-        return s.hfp&&s.idle()&&uniqueOwner(s,d);
+        return s.idle()&&uniqueOwner(s,d)&&(s.hfp||voice.inspectProfile(phone));
+    }
+    static boolean controlCandidate(Object d)throws Exception{
+        if(!Integer.valueOf(12).equals(get(d,"getBondState")))return false;
+        String ids=Arrays.toString((Object[])get(d,"getUuids")).toLowerCase(Locale.ROOT);
+        if(ids.contains("0000111f-0000-1000-8000-00805f9b34fb"))return true;
+        Object cls=get(d,"getBluetoothClass");
+        return cls!=null&&Phones.phoneWithoutServices((Integer)get(d,"getType"),(Integer)get(cls,"getMajorDeviceClass"),
+                Objects.toString(get(d,"getName"),""),Objects.toString(get(d,"getAlias"),""));
     }
     static final class Ticket extends BluetoothGattCallback implements AutoCloseable {
         volatile int state=-1,code=-1;
@@ -105,7 +153,8 @@ public final class Link {
     static volatile String mode="pause";
     static volatile boolean stop;
     static volatile long feed=-1;
-    static volatile int revision;
+    static volatile int revision,refreshCount;
+    static volatile boolean inspectAllowed;
     static void wake(){synchronized(monitor){revision++;monitor.notifyAll();}}
     static void waitFor(int rev,long ms)throws InterruptedException{
         synchronized(monitor){if(!stop&&revision==rev)monitor.wait(ms);}
@@ -119,10 +168,12 @@ public final class Link {
                     line=parts[0];
                     if(!line.equals("auto")&&!line.equals("watch")&&!line.equals("pause"))break;
                     boolean manual=line.equals("auto")&&parts.length>=2&&"on".equals(parts[1]);
-                    String order=parts.length>=3&&parts[2].matches("[a-f0-9]{16}")?parts[2]:"-";
+                    String order=parts.length>=3&&parts[2].matches("r?[a-f0-9]{16}")?parts[2]:"-";
                     boolean change=manual!=Voice.requested;
                     Voice.enable(manual,order);
-                    if(parts.length==4&&parts[3].equals("refresh"))change=true;
+                    boolean inspect=parts.length==5&&parts[4].equals("probe");
+                    if(inspect!=inspectAllowed){inspectAllowed=inspect;change=true;}
+                    if(parts.length>=4&&parts[3].equals("refresh")){refreshCount++;change=true;}
                     if(change)wake();
                     feed=now();
                     if(!mode.equals(line)){mode=line;wake();}
@@ -134,16 +185,31 @@ public final class Link {
     static boolean valid(){return !stop&&feed>=0&&now()-feed<35000;}
     static String bit(boolean b){return b?"1":"0";}
     Ticket ticket;
-    Object paired,locked;
-    boolean profile;
+    Object locked;
+    String profile="ble",cachedProfile;
+    Object inspected;
+    int lastRefresh;
+    long retryProfile;
+    String profileFor(Signals s,Object phone,boolean canInspect)throws InterruptedException{
+        if(s.hfp){inspected=null;return "hfp";}
+        if(!canInspect||!inspectAllowed){inspected=null;return "ble";}
+        if(!phone.equals(inspected)||refreshCount!=lastRefresh||
+           (!"direct".equals(cachedProfile)&&now()>=retryProfile)){
+            // A successful check applies only to this peer and worker lifetime.
+            lastRefresh=refreshCount;
+            cachedProfile=Voice.inspect(phone);
+            inspected=phone;
+            retryProfile=now()+120000;
+        }
+        return cachedProfile;
+    }
     final Policy plan=new Policy();
     void release(){
         if(ticket!=null){ticket.close();ticket=null;}
-        paired=null;
     }
     void emit(String tag,String ble,String nativeApp){
         String helper=ticket==null?"0":ticket.state==2?"2":"1";
-        System.out.println("P "+selection+" "+(profile?"hfp":"ble"));
+        System.out.println("P "+selection+" "+profile);
         System.out.println("R "+tag+" "+ble+" "+nativeApp+" "+helper);
         System.out.flush();
     }
@@ -170,23 +236,29 @@ public final class Link {
                 if(!auto){locked=null;release();plan.reset();}
                 if(!Boolean.TRUE.equals(get(adapter,"isEnabled"))){unavailable("bt_off");return;}
                 if(!enabled()){unavailable("settings");waitFor(rev,30000);continue;}
-                Object d=match();
-                if(d==null){unavailable("multiple".equals(selection)?"multiple":"no_target");waitFor(rev,45000);continue;}
-                if((locked!=null&&!d.equals(locked))||(paired!=null&&!d.equals(paired))){unavailable("changed");waitFor(rev,30000);continue;}
-                address(d);
                 Signals s=scan();
-                profile=s.hfp;
+                Object phone=match(s);
+                if(phone==null){unavailable("multiple".equals(selection)?"multiple":"no_target");waitFor(rev,45000);continue;}
+                profile=s.hfp?"hfp":"ble";
                 if(!s.supported()){unavailable("format");waitFor(rev,45000);continue;}
-                boolean physical=le(d);
                 if(!s.valid()||s.owners>1){
                     unavailable("unknown");waitFor(rev,40000);continue;
                 }
-                if(s.owners>0&&(!physical||!uniqueOwner(s,d))){
-                    unavailable("other_owner");waitFor(rev,25000);continue;
+                Object d=transport(s,phone,locked);
+                if(d==null){unavailable("other_owner");waitFor(rev,25000);continue;}
+                if(locked!=null&&!d.equals(locked)){
+                    if(!samePhone(locked,phone)){unavailable("changed");waitFor(rev,30000);continue;}
+                    release();plan.reset();
                 }
+                address(d);
+                boolean physical=le(d);
+                if(s.owners>0&&!physical){unavailable("other_owner");waitFor(rev,25000);continue;}
                 boolean owner=physical&&s.owned();
                 if(auto)locked=d;
-                Voice.nativeSession(auto&&owner&&profile?d:null);
+                profile=profileFor(s,phone,auto&&owner);
+                if(!valid()||rev!=revision)continue;
+                if(auto&&owner&&("hfp".equals(profile)||"direct".equals(profile)))Voice.nativeSession(phone,d);
+                else Voice.nativeSession(null);
                 String b=bit(physical),m=bit(owner);
                 if(!auto){
                     emit(owner?"online":physical?"partial":"lost",b,m);
@@ -204,9 +276,9 @@ public final class Link {
                     else {tag="busy"; plan.retryAt=0;}
                 }else if(action==Policy.Action.OPEN){
                     if(!safe())tag="busy";
-                    else if(valid()&&rev==revision&&mode.equals("auto")&&enabled()&&d.equals(match())&&
+                    else if(valid()&&rev==revision&&mode.equals("auto")&&enabled()&&phone.equals(match())&&samePhone(d,phone)&&
                              (Integer)get(d,"getBondState")==12&&valid()&&rev==revision){
-                        paired=d;ticket=new Ticket();ticket.start(d);
+                        ticket=new Ticket();ticket.start(d);
                         if(!owner)tag="waiting";
                     }
                 }else if(plan.stalled(time))tag="needs_app";

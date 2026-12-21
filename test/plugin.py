@@ -1,10 +1,11 @@
 """Host-only test: simulate Bluetooth and LSPosed dispatch. No call or device required."""
 from pathlib import Path
-import tempfile,os,subprocess,hashlib
+import tempfile,os,subprocess
 base=Path(__file__).resolve().parents[1]
 tools=Path(os.environ.get('RELAY_TOOLS',str(base.parent/'work/dev'))).resolve()
 java=os.environ.get('RELAY_JAVA',str(tools/'jre/Contents/Home/bin/java'))
 src={
+'android.content.pm.ApplicationInfo':'''public class ApplicationInfo{public static final int FLAG_SYSTEM=1;}''',
 'android.os.Message':'''public class Message{public int what=100;public Object obj;}''',
 'android.util.Log':'''public class Log{public static int i(String tag,String code){return 0;}}''',
 'com.android.bluetooth.hfpclient.StackEvent':'''public class StackEvent{public static final int STACK_EVENT=100,EVENT_TYPE_CALL=9,EVENT_TYPE_AUDIO_STATE_CHANGED=2,EVENT_TYPE_CALLSETUP=10;public int type,valueInt;public android.bluetooth.BluetoothDevice device;}''',
@@ -15,11 +16,11 @@ src={
 'android.app.AndroidAppHelper':'''public class AndroidAppHelper{public static Application currentApplication(){return new Application();}}''',
 'android.app.Application':'''public class Application{public Object getContentResolver(){return this;}}''',
 'android.bluetooth.BluetoothDevice':'''public class BluetoothDevice{public static final int BOND_BONDED=12;public String name="iPhone 17 Pro Max";public int bond=12;public String getAddress(){return name.startsWith("iPhone")?"AA:BB:CC:01:02:03":"AA:BB:CC:01:02:04";}public int getBondState(){return bond;}public String getName(){return name;}public String getAlias(){return name;}}''',
-'de.robv.android.xposed.callbacks.XC_LoadPackage':'''public class XC_LoadPackage{public static class LoadPackageParam{public String packageName="com.android.bluetooth";public ClassLoader classLoader=getClass().getClassLoader();public Info appInfo=new Info();}public static class Info{public int uid=1002;public String sourceDir="";}}''',
+'de.robv.android.xposed.callbacks.XC_LoadPackage':'''public class XC_LoadPackage{public static class LoadPackageParam{public String processName="com.android.bluetooth";public String packageName="com.android.bluetooth";public ClassLoader classLoader=getClass().getClassLoader();public Info appInfo=new Info();}public static class Info{public int uid=1002,flags=1;public String sourceDir="";}}''',
 'de.robv.android.xposed.IXposedHookLoadPackage':'''public interface IXposedHookLoadPackage{void handleLoadPackage(de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam p);}''',
-'de.robv.android.xposed.XposedBridge':'''public class XposedBridge{public static XC_MethodHook listener;public static void hookMethod(java.lang.reflect.Method m,XC_MethodHook v){listener=v;}public static void log(String x){}}''',
+'de.robv.android.xposed.XposedBridge':'''public class XposedBridge{public static XC_MethodHook listener;public static Object hookMethod(java.lang.reflect.Method m,XC_MethodHook v){if(Boolean.getBoolean("nohook"))return null;listener=v;return v;}public static void log(String x){}}''',
 'de.robv.android.xposed.XC_MethodHook':'''public abstract class XC_MethodHook{public static class MethodHookParam{public Object[] args;public Object thisObject,x;public boolean thrown,handled=true;public boolean hasThrowable(){return thrown;}public Object getResult(){return handled;}public void setObjectExtra(String key,Object v){x=v;}public Object getObjectExtra(String key){return x;}}protected abstract void beforeHookedMethod(MethodHookParam p);protected abstract void afterHookedMethod(MethodHookParam p);}''',
-'com.android.bluetooth.hfpclient.HfpClientCall':'''public class HfpClientCall{public java.util.UUID id=java.util.UUID.randomUUID();public android.bluetooth.BluetoothDevice phone=new android.bluetooth.BluetoothDevice();public int state;public boolean out=true,multi=false;public Object getDevice(){return phone;}public java.util.UUID getUUID(){return id;}public int getState(){return state;}public boolean isOutgoing(){return out;} public boolean isMultiParty(){return multi;}}''',
+'com.android.bluetooth.hfpclient.HfpClientCall':'''public class HfpClientCall{public java.util.UUID id=java.util.UUID.randomUUID();public android.bluetooth.BluetoothDevice phone=new android.bluetooth.BluetoothDevice();public int state;public boolean out=true,multi=false;public android.bluetooth.BluetoothDevice getDevice(){return phone;}public java.util.UUID getUUID(){return id;}public int getState(){return state;}public boolean isOutgoing(){return out;} public boolean isMultiParty(){return multi;}}''',
 'com.android.bluetooth.hfpclient.HeadsetClientStateMachine':'''public class HeadsetClientStateMachine extends BaseMachine{
 public static final int QUERY_CURRENT_CALLS=50;
 public java.util.ArrayDeque<Object> mQueuedActions=new java.util.ArrayDeque<>();
@@ -39,9 +40,19 @@ public class Suite {
    android.os.Build.BRAND="Xiaomi";android.os.Build.VERSION.INCREMENTAL="OS3.0.0";
    hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
    android.os.Build.VERSION.INCREMENTAL="OS4.0.7.0.OTHER";
-   p.appInfo.sourceDir="/unsupported";hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
-   p.appInfo.sourceDir=args[0];hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
-   p.appInfo.sourceDir=args[1];hook.handleLoadPackage(p);ok(XposedBridge.listener!=null);
+   p.processName="com.android.bluetooth:other";hook.handleLoadPackage(p);ok(XposedBridge.listener==null);
+   p.processName="com.android.bluetooth";
+   String grade=args[0];
+   p.appInfo.sourceDir=grade.equals("path")?"/data/app/other.apk":"/apex/com.android.bt/app/NewBT/Bluetooth.apk";
+   hook.handleLoadPackage(p);
+   boolean setup=grade.equals("matched")||grade.equals("setup");
+   boolean early=grade.equals("matched")||grade.equals("early");
+   boolean live=setup||early||grade.equals("standard");
+   ok((XposedBridge.listener!=null)==live);
+   boolean reported=false;
+   for(Thread t:Thread.getAllStackTraces().keySet())if(t.getName().equals("MiL052_"+grade)&&t.isDaemon())reported=true;
+   ok(reported);
+   if(!live){System.out.println("Rejected "+grade);return;}
    for(int i=0;i<20;i++){
      HeadsetClientStateMachine sm=new HeadsetClientStateMachine();HfpClientCall c=sm.c;sm.calls.add(c);
      if(i==2)c.phone.name="iPhone 13";
@@ -83,7 +94,7 @@ public class Suite {
      for(int repeat=0;repeat<2;repeat++){
         XposedBridge.listener.beforeHookedMethod(a);
         XposedBridge.listener.afterHookedMethod(a);
-        ok(sm.requests==(i==0?1:0));ok(sm.mAcceptCall==(i==8));ok(sm.mCallActive==(i!=1));
+        ok(sm.requests==(setup&&i==0?1:0));ok(sm.mAcceptCall==(i==8));ok(sm.mCallActive==(i!=1));
      }
    }
    for(int i=0;i<23;i++){
@@ -107,17 +118,17 @@ public class Suite {
      }
      for(int repeat=0;repeat<2;repeat++){
         XposedBridge.listener.beforeHookedMethod(a);XposedBridge.listener.afterHookedMethod(a);
-        ok(sm.requests==(i<3?1:0));ok(sm.mAcceptCall==(i==15));ok(Global.ticket==null);
+        ok(sm.requests==(early&&i<3?1:0));ok(sm.mAcceptCall==(i==15));ok(Global.ticket==null);
      }
      if(i==0){
-       sm.c.id=java.util.UUID.randomUUID();XposedBridge.listener.afterHookedMethod(a);ok(sm.requests==2);
+       sm.c.id=java.util.UUID.randomUUID();XposedBridge.listener.afterHookedMethod(a);ok(sm.requests==(early?2:0));
        sm.c.state=0;e.type=2;e.valueInt=3;XposedBridge.listener.beforeHookedMethod(a);ok(!sm.mAcceptCall);
        Global.ticket=Permit.issue(26,50,sm.c.id,A);
        XposedBridge.listener.beforeHookedMethod(a);ok(sm.mAcceptCall);
        XposedBridge.listener.afterHookedMethod(a);ok(!sm.mAcceptCall);
      }
    }
-   System.out.println("Simulated LSPosed checks passed: "+n);
+   System.out.println("Simulated LSPosed checks passed: "+grade+" "+n);
  }
 }'''
 }
@@ -126,14 +137,30 @@ with tempfile.TemporaryDirectory() as tmp:
     for cls,s in src.items():
         path=td/(cls.split('.')[-1]+'.java');path.write_text('package '+cls.rsplit('.',1)[0]+';\n'+s)
     code=(base/'plugin/src/zak/relay/ManualHook.java').read_text()
-    # The production verifier reads a synthetic component in a temporary fixture directory.
-    good=td/'good.apk';bad=td/'other.apk'
-    good.write_bytes(b'fixture known build');bad.write_bytes(b'other build')
-    code=code.replace('"/apex/com.android.bt/"','"'+str(td)+'/"')
-    platform=(base/'shared/zak/relay/Platform.java').read_text()
-    platform=platform.replace('63c452dc15a76bf49c874ee390c012aa482883461a01cd2c7442854b6326fe0c',hashlib.sha256(good.read_bytes()).hexdigest())
-    (td/'Platform.java').write_text(platform)
+    (td/'Platform.java').write_text((base/'shared/zak/relay/Platform.java').read_text())
     (td/'ManualHook.java').write_text(code)
     cmd=[java,'-jar',str(tools/'ecj.jar'),'-proc:none','-source','1.8','-target','1.8','-encoding','UTF-8','-d',str(td),str(base/'shared/zak/relay/Permit.java')]+[str(x) for x in td.glob('*.java')]
     subprocess.run(cmd,check=True)
-    subprocess.run([java,'-cp',str(td),'de.robv.android.xposed.Suite',str(bad),str(good)],check=True)
+    def check(grade,*opts):
+        subprocess.run([java,*opts,'-cp',str(td),'de.robv.android.xposed.Suite',grade],check=True)
+    check("matched")
+    check("path")
+    check("hook","-Dnohook=true")
+    # Compile only the changed framework fixture. The production plugin stays identical.
+    for grade,cls,old,new in [
+        ('setup','StackEvent','EVENT_TYPE_CALL=9','EVENT_TYPE_CALL=8'),
+        ('early','StackEvent','EVENT_TYPE_CALLSETUP=10','EVENT_TYPE_CALLSETUP=11'),
+        ('events','StackEvent','AUDIO_STATE_CHANGED=2','AUDIO_STATE_CHANGED=7'),
+        ('standard','HeadsetClientStateMachine','QUERY_CURRENT_CALLS=50','QUERY_CURRENT_CALLS=42'),
+        ('fields','HeadsetClientStateMachine','boolean mAcceptCall,','static boolean mAcceptCall,'),
+        ('methods','HeadsetClientStateMachine','boolean processMessage','Boolean processMessage'),
+    ]:
+        path=td/(cls+'.java')
+        original=path.read_text()
+        assert old in original
+        for code in (original.replace(old,new),original):
+            path.write_text(code)
+            subprocess.run(cmd[:cmd.index('-d')]+['-d',str(td),'-cp',str(td),str(path)],check=True)
+            if code!=original:check(grade)
+    (td/'com/android/bluetooth/hfpclient/StackEvent.class').unlink()
+    check("classes")

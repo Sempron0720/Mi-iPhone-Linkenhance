@@ -4,16 +4,25 @@ cd "${0%/*}"
 umask 077
 . ./compat.sh
 cap=$(cat cap.status 2>/dev/null || :)
-case "$cap" in matched|version|plugin|android|component|service|device) ;; *) cap=pending ;; esac
+case "$cap" in matched|setup|early|standard|version|plugin|android|starting_bt|unreadable|inactive|path|classes|fields|methods|events|hook|service|device) ;; *) cap=pending ;; esac
 peer=missing; profile=unknown
 if [ -r peer.status ]; then read -r peer profile < peer.status || :; fi
-case "$cap:$peer:$profile" in matched:auto:ble|matched:pinned:ble) cap=profile ;; esac
+if relay_ok "$cap"; then
+    case "$peer" in auto|pinned)
+        case "$profile" in
+            hfp|direct) ;;
+            no_proxy|bad_proxy|proxy_denied) cap=$profile ;;
+            ble) if [ "$(cat manual 2>/dev/null)" != on ]; then cap=profile; fi ;;
+            *) cap=profile ;;
+        esac ;;
+    esac
+fi
 case "$peer" in auto|pinned|multiple|missing) ;; *) peer=missing ;; esac
 readmode() {
     m=$(cat mode 2>/dev/null || :)
     case "$m" in auto|watch|pause) ;; *) m=pause ;; esac
     want=$(cat manual 2>/dev/null || :)
-    if [ "$m" != auto ] || [ "$want" != on ] || [ "$cap" != matched ]; then want=off; fi
+    if [ "$m" != auto ] || [ "$want" != on ] || ! relay_ok "$cap"; then want=off; fi
 }
 save() { printf '%s\n' "$2" > "choice.$$" && mv -f "choice.$$" "$1"; }
 age_ok() {
@@ -39,24 +48,34 @@ case "${1:-status}" in
     refresh) if [ "$m" != pause ]; then : > refresh; fi ;;
     allow)
         if [ "$m" != auto ] || [ -f disable ] || [ -f remove ]; then answer=mode
-        elif [ "$cap" != matched ]; then answer=$cap
-        elif [ "$profile" != hfp ] || { [ "$peer" != auto ] && [ "$peer" != pinned ]; }; then answer=changed
-        elif [ "$(capability)" != matched ]; then answer=changed; : > refresh
+        elif ! relay_ok "$cap"; then answer=$cap
+        elif { [ "$profile" != hfp ] && [ "$profile" != direct ]; } || { [ "$peer" != auto ] && [ "$peer" != pinned ]; }; then answer=changed
+        elif [ "$(capability)" != "$cap" ]; then answer=changed; : > refresh
         else
-            save manual on; rm -f handover voice.status; voice=waiting; gate=-; readmode
+            save manual on; rm -f handover voice.status voice.issue; voice=waiting; gate=-; readmode
         fi ;;
     refuse)
-        save manual off; rm -f handover voice.status; voice=off; gate=-; readmode ;;
-    take)
+        save manual off; rm -f handover voice.status voice.issue; voice=off; gate=-; readmode ;;
+    take|recover)
         code=${2:-}
         case "$code" in ''|*[!0-9a-f]*) exit 2 ;; esac
-        if [ "${#code}" -eq 16 ] && [ "$want" = on ] && [ "$voice" = select ] && [ "$gate" = "$code" ] && [ ! -e disable ] && [ ! -e remove ]; then
-            save handover "$now $code";answer=sent
+        if [ "${#code}" -eq 16 ] && [ "$want" = on ] && [ "$gate" = "$code" ] && [ ! -e disable ] && [ ! -e remove ]; then
+            case "$1:$voice" in
+                take:select)
+                    if [ "$(capability)" = "$cap" ]; then
+                        save handover "$now $code";answer=sent
+                    else answer=changed; : > refresh; fi ;;
+                recover:recover)
+                    if [ "$(capability)" = "$cap" ]; then
+                        save handover "$now r$code";answer=sent
+                    else answer=changed; : > refresh; fi ;;
+                *) answer=stale ;;
+            esac
         else answer=stale; fi ;;
     *) exit 2 ;;
 esac
 if [ -n "$new" ]; then
-    if [ "$new" != auto ]; then save manual off; rm -f handover voice.status; gate=-; voice=off; fi
+    if [ "$new" != auto ]; then save manual off; rm -f handover voice.status voice.issue; gate=-; voice=off; fi
     save mode "$new";readmode
 fi
 result='offline x x 0 0'
@@ -69,4 +88,10 @@ fi
 printf '%s %s\n' "$m" "$result"
 printf 'V %s %s %s %s\n' "$want" "$voice" "$gate" "$answer"
 printf 'C %s %s\n' "$cap" "$peer"
+if [ "$profile" = direct ] && relay_ok "$cap"; then printf 'H direct\n'; fi
+if [ "$want" = on ] && [ -r voice.issue ]; then
+    if read -r occurred phase reason < voice.issue && age_ok "$occurred" 600; then
+        case "$phase$reason" in ''|*[!a-z_]*) ;; *) printf 'D %s %s %s\n' "$occurred" "$phase" "$reason" ;; esac
+    fi
+fi
 if [ -r link.history ]; then tail -n 32 link.history; fi

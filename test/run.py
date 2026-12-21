@@ -1,4 +1,4 @@
-import tempfile,subprocess,shutil,time
+import tempfile,subprocess,shutil,time,sys
 from pathlib import Path
 base=Path(__file__).resolve().parents[1]
 def run(cmd,*args):
@@ -13,19 +13,32 @@ with tempfile.TemporaryDirectory() as tmp:
     # Exercise the actual installer and capability checks with local OS fixtures.
     compat=d/'compat.sh'
     original=compat.read_text()
-    fp='63c452dc15a76bf49c874ee390c012aa482883461a01cd2c7442854b6326fe0c'
-    assert fp in original and fp in (base/'shared/zak/relay/Platform.java').read_text()
-    def fixture(brand='Xiaomi',fw='OS4.1.1.0.OTHER',sdk=37,digest=fp,plugin=402,service=True):
+    task=d/'proc/101/task'
+    (task/'101').mkdir(parents=True)
+    (task/'102').mkdir()
+    (task/'101/comm').write_text('android.bluetooth\n')
+    def fixture(brand='Xiaomi',fw='OS4.1.1.0.OTHER',sdk=37,grade='matched',plugin=502,service=True,uid=1002,pid='101'):
         def package(present):return 'echo package:fixture' if present else 'echo missing'
         fake=original.replace('/system/bin/getprop ro.product.brand','echo '+brand).replace('/system/bin/getprop ro.build.version.incremental','echo '+fw).replace('/system/bin/getprop ro.build.version.sdk','echo '+str(sdk))
-        fake=fake.replace('/system/bin/pm path com.milink.service',package(service)).replace('/system/bin/pm path com.android.bluetooth','echo package:/apex/com.android.bt/app/other/Bluetooth.apk').replace('/system/bin/sha256sum "$bt_path"','cat fixture-digest')
+        fake=fake.replace('/system/bin/pm path com.milink.service',package(service)).replace('/system/bin/pidof com.android.bluetooth','echo '+pid).replace('dir=/proc/','dir=./proc/')
         fake=fake.replace('/system/bin/pm path zak.relay.manual',package(plugin>0)).replace('/system/bin/dumpsys -t 4 package zak.relay.manual','echo versionCode='+str(plugin)+' test')
-        (d/'fixture-digest').write_text(digest+' bt\n')
+        (task.parent/'status').write_text('Uid: '+str(uid)+' '+str(uid)+' 1002 1002\n')
+        (task/'102/comm').write_text('MiL052_'+grade+'\n' if grade else 'MiL051_matched\n')
         compat.write_text(fake)
         return subprocess.check_output(['sh','-c','. ./compat.sh; capability'],cwd=d,text=True).strip()
+    (d/'peer.status').write_text('auto hfp\n')
+    for grade in ('matched','standard','setup','early'):
+        for brand,fw in [('Redmi','OS4.0.8.0.TEST'),('Xiaomi','OS4.0.3.0.TEST')]:
+            assert fixture(brand=brand,fw=fw,grade=grade)==grade
+            (d/'cap.status').write_text(grade+'\n')
+            run(ctl,'allow');assert (d/'manual').read_text().strip()=='on'
+            run(ctl,'refuse')
+    (task/'101/comm').write_text('MiL052_matched\n')
+    assert fixture()=='unreadable'
+    (task/'101/comm').write_text('android.bluetooth\n')
     def install():
         return subprocess.run(['sh','-c','MODPATH=$PWD; abort(){ exit 47; }; ui_print(){ :; }; set_perm(){ :; }; . ./customize.sh'],cwd=d).returncode
-    for kw,expected in [({'brand':'POCO'},'device'),({'fw':'OS3.9'},'device'),({'sdk':38},'device'),({'service':False},'service'),({'sdk':35},'android'),({'digest':'abc'},'component'),({'plugin':303},'version'),({'plugin':400},'version'),({'plugin':401},'version'),({'plugin':4020},'version'),({'plugin':0},'plugin')]:
+    for kw,expected in [({'brand':'POCO'},'device'),({'fw':'OS3.9'},'device'),({'sdk':38},'device'),({'service':False},'service'),({'sdk':35},'android'),({'grade':''},'inactive'),({'grade':'bogus'},'unreadable'),({'uid':1000},'unreadable'),({'pid':''},'starting_bt'),({'pid':'101 102'},'unreadable'),({'plugin':303},'version'),({'plugin':400},'version'),({'plugin':401},'version'),({'plugin':402},'version'),({'plugin':403},'version'),({'plugin':404},'version'),({'plugin':405},'version'),({'plugin':500},'version'),({'plugin':501},'version'),({'plugin':5020},'version'),({'plugin':0},'plugin')]+[({'grade':g},g) for g in ('fields','methods','classes','events','path','hook')]:
         assert fixture(**kw)==expected
         assert install()==(47 if expected=='device' else 0)
         (d/'cap.status').write_text(expected+'\n')
@@ -42,14 +55,44 @@ with tempfile.TemporaryDirectory() as tmp:
     run(ctl,'allow')
     assert 'C profile auto' in subprocess.check_output(['sh',str(ctl)],text=True)
     assert (d/'manual').read_text().strip()=='off'
+    for profile in ['no_proxy','bad_proxy','proxy_denied']:
+        (d/'peer.status').write_text('auto '+profile+'\n')
+        run(ctl,'allow')
+        assert (d/'manual').read_text().strip()=='off'
+        assert 'C '+profile+' auto' in subprocess.check_output(['sh',str(ctl)],text=True)
+    (d/'peer.status').write_text('auto direct\n')
+    run(ctl,'allow')
+    assert (d/'manual').read_text().strip()=='on'
+    assert 'H direct' in subprocess.check_output(['sh',str(ctl)],text=True)
+    run(ctl,'refuse')
     (d/'peer.status').write_text('multiple hfp\n')
     run(ctl,'allow')
     assert (d/'manual').read_text().strip()=='off'
     (d/'peer.status').write_text('auto hfp\n')
     run(ctl,'allow')
     assert (d/'manual').read_text().strip()=='on'
+    if 'recovery' in sys.argv:
+        token='1234567890abcdef'
+        def status(state,age=0):
+            (d/'voice.status').write_text(f'{int(time.time())-age} {state} {token}\n')
+        (d/'voice.issue').write_text(str(int(time.time()))+' standby denied\n')
+        assert ' standby denied' in subprocess.check_output(['sh',str(ctl)],text=True)
+        (d/'voice.issue').write_text(str(int(time.time())-610)+' standby denied\n')
+        assert ' standby denied' not in subprocess.check_output(['sh',str(ctl)],text=True)
+        status('select');run(ctl,'recover',token)
+        assert not (d/'handover').exists()
+        status('recover',30);run(ctl,'recover',token)
+        assert not (d/'handover').exists()
+        status('recover');run(ctl,'take',token);run(ctl,'recover','aaaaaaaaaaaaaaaa')
+        assert not (d/'handover').exists()
+        run(ctl,'recover',token)
+        assert (d/'handover').read_text().endswith(' r'+token+'\n')
+        run(ctl,'refuse');assert not (d/'handover').exists()
+        run(ctl,'allow');status('recover');fixture(plugin=402);run(ctl,'recover',token)
+        assert not (d/'handover').exists()
+        print("Recovery bridge checks passed.");sys.exit()
     run(ctl,'refuse')
-    print("OS, Bluetooth build, missing service, plugin and stale compatibility checks passed.")
+    print("OS, Bluetooth process reports, missing service, plugin and stale compatibility checks passed.")
     assert run(ctl,'watch').startswith('watch offline')
     assert run(ctl,'toggle').startswith('pause offline')
     assert run(ctl,'toggle').startswith('auto offline')
@@ -79,6 +122,9 @@ assert sys.stdin.buffer.read(len(jar))==jar
 for line in sys.stdin.buffer:
     m=line.strip().decode().split()[0]
     if m=='stop':break
+    print('D standby denied',flush=True)
+    print('D arbitrary private',flush=True)
+    print('V standby_error -',flush=True)
     print('P auto hfp',flush=True)
     print('R InvalidToken 0 0 0',flush=True)
     if 'refresh' in line.decode().split():pathlib.Path('refreshed').touch()
@@ -101,13 +147,18 @@ for line in sys.stdin.buffer:
         assert 'C matched auto' in subprocess.check_output(['sh',str(ctl)],text=True)
         run(ctl,'allow')
         assert (d/'manual').read_text().strip()=='on'
-        fixture(digest='bad')
+        for n in range(100):
+            answer=subprocess.check_output(['sh',str(ctl)],text=True)
+            if 'standby denied' in answer and 'V on standby_error' in answer:break
+            time.sleep(0.02)
+        assert 'standby denied' in answer and 'V on standby_error' in answer and 'private' not in answer
+        fixture(grade='fields')
         run(ctl,'refresh')
         for n in range(100):
             if (d/'manual').read_text().strip()=='off':break
             time.sleep(.025)
         assert (d/'manual').read_text().strip()=='off'
-        assert 'C component auto' in subprocess.check_output(['sh',str(ctl)],text=True)
+        assert 'C fields auto' in subprocess.check_output(['sh',str(ctl)],text=True)
         run(ctl,'pause')
     finally:
         (d/'disable').touch()

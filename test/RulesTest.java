@@ -5,11 +5,14 @@ public class RulesTest {
     static final String A="AA:BB:CC:01:02:03",B="AA:BB:CC:01:02:04";
     public static class FakeBluetooth {
         String address,name,alias="";
+        String identity;
+        public String getIdentityAddress(){return identity;}
+        boolean uncached;
         FakeBluetooth(String addr,String label){address=addr;name=label;}
         public String getAddress(){return address;}
         public FakeBluetooth getBluetoothClass(){return this;}
         public int getMajorDeviceClass(){return 512;}
-        public String[] getUuids(){return new String[]{"0000111f-0000-1000-8000-00805f9b34fb"};}
+        public String[] getUuids(){return uncached?null:new String[]{"0000111f-0000-1000-8000-00805f9b34fb"};}
         public int getType(){return 3;}
         public String getName(){return name;}
         public String getAlias(){return alias;}
@@ -77,7 +80,44 @@ public class RulesTest {
         s.read("  => (public) [ACL BR/EDR:Y LE:Y] phone");
         s.read("stack::gatt  01-01-2026 old id:0 transport: BT_TRANSPORT_LE  ch_state: GATT_CH_OPEN, ACL holders gatt_if: com.milink.service (59), ");
     }
+    static void missingServices()throws Exception{
+        Signals s=new Signals();status(s);s.read("Profile: HeadsetClientService");
+        FakeBluetooth a=new FakeBluetooth(A,""),b=new FakeBluetooth(B,"Android");
+        a.uncached=true;a.alias="iPhone 17 Pro Max";
+        Link.manager=Link.adapter=a;a.bonded.add(a);
+        ok(Link.match(s)==null);
+        s.read("id: 1 address: xx:xx:xx:xx:02:03 transport: BT_TRANSPORT_LE ch_state: GATT_CH_OPEN, ACL holders gatt_if: com.milink.service (1)");
+        ok(Link.match(s)==null);
+        s.read("app_if: 23, appName: com.milink.service, transport: LE");
+        ok(Link.match(s)==a&&Link.controlCandidate(a)&&Link.selection.equals("auto"));
+        a.alias="Android";ok(Link.match(s)==null&&!Link.controlCandidate(a));
+        a.name="iPhone";ok(Link.match(s)==a);
+        s.ownerAddress=B;ok(Link.match(s)==null);s.ownerAddress="xx:xx:xx:xx:02:03";
+        b.uncached=true;b.address="AB:CD:EE:AA:02:03";a.bonded.add(b);
+        ok(Link.match(s)==null);
+        b.address=B;b.name="iPhone";ok(Link.match(s)==null);
+        a.bonded.remove(b);s.owners=2;ok(Link.match(s)==null);
+        s.owners=1;b.uncached=false;a.bonded.add(b);
+        ok(Link.match(s)==b);
+        ok(Link.transport(s,b,null)==null);
+        a.identity=B;b.identity=B;
+        ok(Link.transport(s,b,null)==a&&Link.samePhone(a,b));
+        ok(Link.match(s)==b&&Link.controlCandidate(b));
+        a.uncached=false;ok(Link.match(s)==b);
+        a.uncached=true;b.uncached=true;ok(Link.match(s)==b);
+        s.owners=0;ok(Link.transport(s,b,a)==a&&Link.match(s)==null);
+        b.uncached=false;
+        s.owners=1;b.identity=A;ok(Link.transport(s,b,a)==null);
+        a.identity=A;ok(Link.transport(s,b,a)==null);
+        a.identity=B;b.identity=B;s.owners=2;ok(Link.transport(s,b,a)==null);
+        s.owners=1;b.address="10:11:12:13:02:03";ok(Link.transport(s,b,null)==null);
+        ok(!Phones.phoneWithoutServices(2,512,"iPhone",""));
+        ok(!Phones.phoneWithoutServices(3,1024,"iPhone",""));
+        Link.manager=Link.adapter=null;
+    }
     public static void main(String[] args)throws Exception{
+        missingServices();
+        if(args.length==1&&args[0].equals("recovery")){System.out.println("Uncached phone checks passed: "+n);return;}
         compatibility();
         String holder="  id: 0  address: xxx transport: BT_TRANSPORT_LE  ch_state: GATT_CH_OPEN, ACL holders gatt_if: GattServer (57), com.milink.service (59), ";
         Signals s=new Signals();ok(!s.idle());status(s);ok(s.idle());ok(!s.owned());

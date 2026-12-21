@@ -13,13 +13,13 @@ cd "$d" || exit
 cleanup() {
   touch disable
   if [ -n "${p:-}" ]; then wait "$p" || :; fi
-  rm -f peer.status cap.status compat.sh manual voice.status refresh handover disable mode link.status link.history .link-lock link.jar module.prop service.sh ctl.sh worker.sh action.sh
+  rm -f peer.status cap.status compat.sh markers.sh manual voice.status refresh handover disable mode link.status link.history .link-lock link.jar module.prop service.sh ctl.sh worker.sh action.sh
   cd / && rmdir "$d"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 """
-for filename in ['compat.sh','link.jar','module.prop','mode','manual','service.sh','worker.sh','ctl.sh','action.sh']:
+for filename in ['compat.sh','markers.sh','link.jar','module.prop','mode','manual','service.sh','worker.sh','ctl.sh','action.sh']:
     data=(base/filename).read_bytes()
     if filename=='mode': data=b'watch\n'
     if filename=='worker.sh':data=data.replace(b'/data/local/tmp/mi_link_hold.',b'/data/local/tmp/milink_check040.')

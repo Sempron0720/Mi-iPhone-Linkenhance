@@ -54,13 +54,13 @@ header{margin-bottom:12px}h1{font-size:25px}
 #refresh{font-size:13px;padding:0 12px}
 #manual{margin-top:12px}#manual strong{font-size:16px}
 #voiceHint,#info{font-size:13px;margin:6px 0 0;color:var(--muted)}
-#info{padding:7px 0;color:var(--warning)}
+#info,#diagnosis{padding:7px 0;color:var(--warning)}
 #manual button[role=switch]{min-height:30px;height:30px;width:52px;border-radius:24px;background:var(--muted);position:relative;padding:0;flex-shrink:0}
 #manual button[role=switch]::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:white;top:3px;left:3px}
 #manual button[aria-checked=true]{background:#225fd2}
 #manual button[aria-checked=true]::after{left:25px}
-#take{background:#1c5ed6;color:white;border-radius:13px;width:100%;margin-top:13px;font-size:16px;font-weight:650}
-#take:disabled{background:var(--line);color:var(--muted)}
+#take,#recover{background:#1c5ed6;color:white;border-radius:13px;width:100%;margin-top:13px;font-size:16px;font-weight:650}
+#take:disabled,#recover:disabled{background:var(--line);color:var(--muted)}
 #recent{font-size:13px;margin-top:8px;color:var(--muted)}
 [hidden]{display:none!important}
 dialog p{font-size:14px;line-height:1.65}
@@ -88,6 +88,8 @@ header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:n
 <div id="compat" class="muted">正在检查系统蓝牙组件</div>
 <p id="voiceHint">可选功能，需单独启用 LSPosed 插件。</p>
 <button id="take" hidden disabled>转到本机</button>
+<button id="recover" hidden disabled>恢复通话连接</button>
+<p id="diagnosis" class="warn" hidden></p>
 <p id="info" hidden role="status"></p></section>
 <h2>连接模式</h2>
 <div class="modes">
@@ -97,10 +99,15 @@ header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:n
 </div>
 <details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 32 次变化。记录时间取自本机。</small></details>
 <p class="note">这里显示本机的状态。若 iPhone 仍提示未连接，请打开一次「小米互联服务」。模块不读取通知正文。</p>
-<footer>Sempron闪龙　·　Mi-iPhone-Linkenhance 0.4.2 β</footer></main>
+<footer>Sempron闪龙　·　Mi-iPhone-Linkenhance 0.5.2 β</footer></main>
 <dialog id="consent"><h2>启用手动通话接力？</h2>
-<p>先安装「Mi-iPhone-Linkenhance · 通话接力」，在 LSPosed 中只勾选蓝牙（com.android.bluetooth）并重启。</p>
+<p>已检测到插件。首次在本机使用时，请先确认通话双方都能听清。</p>
 <p>开启后，本机会提前连接通话控制，可能亮屏。iPhone 拨号接通后，等按钮可用再手动选择本次转接。若系统自行改变语音路径，也可能将声音送到本机。请留意通话隐私。</p>
 <p>每次只对当前单路通话临时授权。不处理来电，不启动录音。只观察或暂停会关闭此选项。</p>
 <div class="actions"><button id="cancel">取消</button><button id="agree">已启用插件</button></div></dialog>
+<dialog id="recovery" aria-labelledby="recoveryTitle"><h2 id="recoveryTitle">尝试恢复通话连接？</h2>
+<p>请先解锁两台手机，确认没有通话。在 iPhone 上打开「设置 → 蓝牙」，让两机保持在附近。</p>
+<p>本次只请求一次连接，可能出现系统配对框。若显示配对码，请核对两边一致再确认。只有一边显示配对码时，请取消并回到小米互联服务检查电话同步。</p>
+<p>不会清除配对、更改蓝牙策略或自动确认配对。</p>
+<div class="actions"><button id="abortRecovery">取消</button><button id="tryRecovery">尝试一次</button></div></dialog>
 <script src="control.js"></script></body></html>

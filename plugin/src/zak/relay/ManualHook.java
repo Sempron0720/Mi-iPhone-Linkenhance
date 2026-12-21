@@ -12,10 +12,9 @@ import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
-import java.io.FileInputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.security.MessageDigest;
+import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,16 +23,10 @@ public final class ManualHook implements IXposedHookLoadPackage {
     private static final String BASE="com.android.bluetooth.hfpclient.";
     private static final String OWNER="zak.relay.manual.session";
     private static boolean loaded;
-    private static boolean verified(String path)throws Exception{
-        if(path==null||!path.startsWith("/apex/com.android.bt/"))return false;
-        MessageDigest h=MessageDigest.getInstance("SHA-256");
-        try(FileInputStream f=new FileInputStream(path)){
-            byte[] buf=new byte[32768];
-            for(int n;(n=f.read(buf))!=-1;)h.update(buf,0,n);
-        }
-        StringBuilder hex=new StringBuilder();
-        for(byte b:h.digest())hex.append(Integer.toHexString((b&255)+256).substring(1));
-        return Platform.BLUETOOTH_SHA256.equals(hex.toString());
+    private static boolean stockPath(String path){
+        if(path==null||!path.endsWith(".apk")||path.contains("/../"))return false;
+        return path.startsWith("/apex/")||path.startsWith("/system/")||
+            path.startsWith("/system_ext/")||path.startsWith("/product/")||path.startsWith("/vendor/");
     }
     private static Field field(Class<?> cls,String name)throws Exception{
         Field f=cls.getDeclaredField(name);f.setAccessible(true);return f;
@@ -49,8 +42,72 @@ public final class ManualHook implements IXposedHookLoadPackage {
         }
         throw new NoSuchMethodException(name);
     }
+    private static void require(boolean check)throws ReflectiveOperationException{
+        if(!check)throw new ReflectiveOperationException();
+    }
+    private static void instance(Field f,Class<?> type)throws Exception{
+        require(!Modifier.isStatic(f.getModifiers())&&f.getType()==type);
+    }
+    private static void returns(Method m,Class<?> type)throws Exception{
+        require(!Modifier.isStatic(m.getModifiers())&&!Modifier.isAbstract(m.getModifiers())&&
+            type.isAssignableFrom(m.getReturnType()));
+    }
+    private static int constant(Class<?> cls,String key)throws Exception{
+        Field f=field(cls,key);
+        require(Modifier.isStatic(f.getModifiers())&&f.getType()==int.class);
+        return f.getInt(null);
+    }
+    // A versioned process-local marker, read only under the current Bluetooth UID/PID.
+    // No polling, sockets, privileged settings or persisted "ready" from a prior boot.
+    private static void report(String state){
+        try{
+            Thread marker=new Thread(()->{
+                Object lock=new Object();
+                synchronized(lock){for(;;)try{lock.wait();}catch(InterruptedException done){return;}}
+            },"MiL052_"+state);
+            marker.setDaemon(true);
+            marker.start();
+        }catch(Throwable ignored){note("report_unavailable");}
+    }
+    private static final class Speed {
+        final Field active,audio,pending;
+        final int setup,query;
+        final Method updates,has,send;
+        Speed(Class<?> sm,Class<?> ev)throws Exception{
+            active=field(sm,"mCallActive");audio=field(sm,"mAudioState");
+            instance(active,boolean.class);instance(audio,int.class);
+            query=constant(sm,"QUERY_CURRENT_CALLS");
+            require(query==50);
+            updates=method(sm,"getCurrentHFCalls");send=inherited(sm,"sendMessage");
+            returns(updates,List.class);returns(send,void.class);
+            // Resolve each optional trigger independently. Never guess a method or event.
+            Method check=null;
+            try{
+                require(constant(ev,"EVENT_TYPE_CALLSETUP")==10);
+                Method m=inherited(sm,"hasMessages");returns(m,boolean.class);
+                check=m;
+            }catch(Exception | LinkageError unavailable){note("setup_unavailable");}
+            has=check;setup=10;
+            Field queue=null;
+            try{
+                require(constant(ev,"EVENT_TYPE_CALL")==9);
+                Field q=field(sm,"mQueuedActions");
+                require(!Modifier.isStatic(q.getModifiers())&&java.util.Collection.class.isAssignableFrom(q.getType()));
+                queue=q;
+            }catch(Exception | LinkageError unavailable){note("early_unavailable");}
+            pending=queue;
+        }
+        String mode(){
+            if(has==null)return pending==null?"standard":"early";
+            return pending==null?"setup":"matched";
+        }
+    }
+    private static Speed speed(Class<?> sm,Class<?> ev){
+        try{return new Speed(sm,ev);}
+        catch(Exception | LinkageError ignored){note("standard_refresh");return null;}
+    }
     private static void note(String text){
-        try{Log.i("Mi-iPhone-Linkenhance","v042 "+text);}catch(Throwable ignored){}
+        try{Log.i("Mi-iPhone-Linkenhance","v052 "+text);}catch(Throwable ignored){}
     }
     private static boolean match(BluetoothDevice d){
         return d!=null&&d.getBondState()==BluetoothDevice.BOND_BONDED;
@@ -59,35 +116,42 @@ public final class ManualHook implements IXposedHookLoadPackage {
         if(!PACKAGE.equals(p.packageName)||p.appInfo==null||p.appInfo.uid!=1002||
            !Platform.relay(Build.BRAND,Build.VERSION.INCREMENTAL,Build.VERSION.SDK_INT))return;
         synchronized(ManualHook.class){
-            if(loaded)return;
+            if(loaded||!PACKAGE.equals(p.processName))return;
+            loaded=true;
+            String stage="path";
             try{
-                if(!verified(p.appInfo.sourceDir)){XposedBridge.log("Mi-iPhone-Linkenhance: unsupported Bluetooth build");return;}
+                require((p.appInfo.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0&&stockPath(p.appInfo.sourceDir));
+                stage="classes";
                 Class<?> sm=p.classLoader.loadClass(BASE+"HeadsetClientStateMachine");
                 Class<?> handler=p.classLoader.loadClass(BASE+"HeadsetClientStateMachine$Connected");
                 Class<?> call=p.classLoader.loadClass(BASE+"HfpClientCall");
+                stage="fields";
                 Field self=field(handler,"this$0"), target=field(sm,"mDevice");
                 Field accepted=field(sm,"mAcceptCall"), route=field(sm,"mAudioRouteAllowed");
-                if(accepted.getType()!=boolean.class||route.getType()!=boolean.class||self.getType()!=sm)return;
+                instance(self,sm);instance(target,BluetoothDevice.class);
+                instance(accepted,boolean.class);instance(route,boolean.class);
+                require(!Modifier.isFinal(accepted.getModifiers()));
+                Field three=field(sm,"mAcceptThreeWayCall");instance(three,boolean.class);
+                stage="methods";
                 Method list=method(sm,"getCurrentCalls"), id=method(call,"getUUID");
                 Method outgoing=method(call,"isOutgoing"), state=method(call,"getState");
                 Method multi=method(call,"isMultiParty"), phone=method(call,"getDevice");
-                Class<?> ev=p.classLoader.loadClass(BASE+"StackEvent");
-                Field type=field(ev,"type"), value=field(ev,"valueInt"), remote=field(ev,"device");
-                Field active=field(sm,"mCallActive"), three=field(sm,"mAcceptThreeWayCall"), audio=field(sm,"mAudioState");
-                int stack=field(ev,"STACK_EVENT").getInt(null);
-                int sound=field(ev,"EVENT_TYPE_AUDIO_STATE_CHANGED").getInt(null);
-                int setup=field(ev,"EVENT_TYPE_CALLSETUP").getInt(null);
-                int query=field(sm,"QUERY_CURRENT_CALLS").getInt(null);
-                if(stack!=100||sound!=2||setup!=10||query!=50)return;
-                Field queue=null;
-                try{
-                    if(field(ev,"EVENT_TYPE_CALL").getInt(null)==9)queue=field(sm,"mQueuedActions");
-                }catch(ReflectiveOperationException unavailable){note("early_unavailable");}
-                final Field pending=queue;
-                Method updates=method(sm,"getCurrentHFCalls");
-                Method has=inherited(sm,"hasMessages"),send=inherited(sm,"sendMessage");
+                returns(list,List.class);returns(id,UUID.class);returns(outgoing,boolean.class);
+                returns(state,int.class);returns(multi,boolean.class);returns(phone,BluetoothDevice.class);
                 Method dispatch=method(handler,"processMessage",Message.class);
-                XposedBridge.hookMethod(dispatch,new XC_MethodHook(){
+                returns(dispatch,boolean.class);
+                require(!Modifier.isNative(dispatch.getModifiers()));
+                stage="classes";
+                Class<?> ev=p.classLoader.loadClass(BASE+"StackEvent");
+                stage="fields";
+                Field type=field(ev,"type"), value=field(ev,"valueInt"), remote=field(ev,"device");
+                instance(type,int.class);instance(value,int.class);instance(remote,BluetoothDevice.class);
+                stage="events";
+                int stack=constant(ev,"STACK_EVENT"),sound=constant(ev,"EVENT_TYPE_AUDIO_STATE_CHANGED");
+                require(stack==100&&sound==2);
+                final Speed speed=speed(sm,ev);
+                stage="hook";
+                require(XposedBridge.hookMethod(dispatch,new XC_MethodHook(){
                     private final java.util.WeakHashMap<Object,Long> lastQuery=new java.util.WeakHashMap<>();
                     private final java.util.WeakHashMap<Object,UUID> accelerated=new java.util.WeakHashMap<>();
                     private Object event(MethodHookParam a,int kind)throws Exception{
@@ -129,12 +193,12 @@ public final class ManualHook implements IXposedHookLoadPackage {
                             if(machine!=null){accepted.setBoolean(machine,false);note("route_restored");return;}
                         }catch(Throwable t){note("restore_failed");return;}
                         try{
-                            if(a.hasThrowable()||!Boolean.TRUE.equals(a.getResult()))return;
-                            Object e=event(a,setup);
+                            if(speed==null||a.hasThrowable()||!Boolean.TRUE.equals(a.getResult()))return;
+                            Object e=event(a,speed.setup);
                             boolean answer=e==null;
                             if(answer){
-                                if(pending==null||(e=event(a,9))==null||value.getInt(e)!=1)return;
-                            }else if(value.getInt(e)!=2)return;
+                                if(speed.pending==null||(e=event(a,9))==null||value.getInt(e)!=1)return;
+                            }else if(speed.has==null||value.getInt(e)!=2)return;
                             Object machine=self.get(a.thisObject);
                             BluetoothDevice d=(BluetoothDevice)target.get(machine);
                             if(!match(d)||!d.equals(remote.get(e)))return;
@@ -147,8 +211,8 @@ public final class ManualHook implements IXposedHookLoadPackage {
                             if(answer){
                                 // CALL=1 arrived before the scheduled list refresh. Use the same system
                                 // queue once. Its normal handler removes the older delayed query.
-                                if(!active.getBoolean(machine)||accepted.getBoolean(machine)||
-                                   three.getBoolean(machine)||!route.getBoolean(machine)||audio.getInt(machine)!=0)return;
+                                if(!speed.active.getBoolean(machine)||accepted.getBoolean(machine)||
+                                   three.getBoolean(machine)||!route.getBoolean(machine)||speed.audio.getInt(machine)!=0)return;
                                 List<?> prior=(List<?>)list.invoke(machine);
                                 if(prior==null||prior.size()!=1)return;
                                 Object c=prior.get(0);
@@ -157,24 +221,24 @@ public final class ManualHook implements IXposedHookLoadPackage {
                                    !d.equals(phone.invoke(c)))return;
                                 UUID uuid=(UUID)id.invoke(c);
                                 if(uuid==null)return;
-                                Object inFlight=pending.get(machine);
+                                Object inFlight=speed.pending.get(machine);
                                 if(!(inFlight instanceof java.util.Collection)||
                                    !((java.util.Collection<?>)inFlight).isEmpty()||
-                                   !((List<?>)updates.invoke(machine)).isEmpty()){
+                                   !((List<?>)speed.updates.invoke(machine)).isEmpty()){
                                     note("early_busy");return;
                                 }
                                 synchronized(accelerated){
                                     if(uuid.equals(accelerated.get(machine)))return;
                                     accelerated.put(machine,uuid);
                                 }
-                                send.invoke(machine,query);
+                                speed.send.invoke(machine,speed.query);
                                 note("early_query_once");
                                 return;
                             }
-                            if(!active.getBoolean(machine)){note("setup_native");return;}
-                            if(accepted.getBoolean(machine)||three.getBoolean(machine)||audio.getInt(machine)!=0||
+                            if(!speed.active.getBoolean(machine)){note("setup_native");return;}
+                            if(accepted.getBoolean(machine)||three.getBoolean(machine)||speed.audio.getInt(machine)!=0||
                                !route.getBoolean(machine)||!((List<?>)list.invoke(machine)).isEmpty()||
-                               !((List<?>)updates.invoke(machine)).isEmpty()||!Boolean.FALSE.equals(has.invoke(machine,query))){
+                               !((List<?>)speed.updates.invoke(machine)).isEmpty()||!Boolean.FALSE.equals(speed.has.invoke(machine,speed.query))){
                                 note("setup_busy");return;
                             }
                             synchronized(lastQuery){
@@ -183,17 +247,18 @@ public final class ManualHook implements IXposedHookLoadPackage {
                                 lastQuery.put(machine,now);
                             }
                             // One normal state-machine query. No change to mCallActive or the audio route.
-                            send.invoke(machine,query);
+                            speed.send.invoke(machine,speed.query);
                             note("setup_query_once");
                         }catch(Throwable t){note("setup_skip_"+t.getClass().getSimpleName());}
                     }
-                });
-                loaded=true;
+                })!=null);
+                report(speed==null?"standard":speed.mode());
                 note("ready");
-                XposedBridge.log("Mi-iPhone-Linkenhance: v042 Bluetooth manual route adapter ready");
+                XposedBridge.log("Mi-iPhone-Linkenhance: v052 Bluetooth manual route adapter ready");
             }catch(Throwable t){
-                note("inactive_"+t.getClass().getSimpleName());
-                XposedBridge.log("Mi-iPhone-Linkenhance: v042 Bluetooth adapter inactive "+t.getClass().getSimpleName());
+                report(stage);
+                note("inactive_"+stage);
+                XposedBridge.log("Mi-iPhone-Linkenhance: v052 Bluetooth adapter inactive "+t.getClass().getSimpleName());
             }
         }
     }

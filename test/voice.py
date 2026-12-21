@@ -7,23 +7,33 @@ java=os.environ.get('RELAY_JAVA',str(tools/'jre/Contents/Home/bin/java'))
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     text=(base/'src/Voice.java').read_text()
-    # Only the Android settings transport and clock are replaced in the worker.
-    text=text[:text.index('    static String setting(')]+'''
+    # Mock the supervisor and read-only Settings provider, preserving real verification.
+    text=text[:text.index('    static void sendMarker(')]+'''
     static String value,session;
-    static String setting(String...a) {
-        if(a[2].equals("boot_count"))return "4";
-        if(a[2].equals(Permit.SETUP_KEY)){
-            if(a[0].equals("put"))session=a[3];
-            if(a[0].equals("delete"))session=null;
+    static boolean denyStandby,loseMarker,stopOnRead;
+    static int lag;
+    static void sendMarker(String op,String key,String data) {
+        boolean add=op.equals("put");
+        if(loseMarker&&add)return;
+        if(Permit.SETUP_KEY.equals(key)){
+            if(add)session=data;else if(data.equals(session))session=null;
+        }else if(KEY.equals(key)){
+            if(add)value=data;else if(data.equals(value))value=null;
+        }else throw new AssertionError();
+    }
+    static String readSetting(String key){
+        if(key.equals("boot_count"))return "4";
+        if(stopOnRead)Voice.enable(false,"-");
+        if(lag>0){lag--;return null;}
+        if(key.equals(Permit.SETUP_KEY)){
+            if(denyStandby)throw new SecurityException("sensitive");
             return session;
         }
-        if(!KEY.equals(a[2]))throw new AssertionError();
-        if(a[0].equals("put"))value=a[3];
-        if(a[0].equals("delete"))value=null;
+        if(!key.equals(KEY))throw new AssertionError();
         return value;
     }
     static long elapsed(){return Link.wall;}
-'''+text[text.index('    Object proxy, bound;'):]
+'''+text[text.index('    void publish('):]
     (d/'Voice.java').write_text(text)
     (d/'Test.java').write_text('''
 import java.util.*;
@@ -33,7 +43,7 @@ class Link {
   static boolean timed;
   static long now(){return timed?wall:10;} // Voice-only tests simulate suspended uptime.
   static String mode="auto";
-  static boolean stop,busy,offline,otherOwner,dropDuringCheck;
+  static boolean stop,busy,offline,otherOwner,dropDuringCheck,noGateway;
   static Class<?> device=Object.class,context;
   static Object shell,adapter,phone=new Object();
   static int revision;
@@ -42,27 +52,31 @@ class Link {
   static Object get(Object o,String name)throws Exception{return o.getClass().getMethod(name).invoke(o);}
   static String address(Object d){return "AA:BB:CC:01:02:03";}
   static Object match(){return phone;}
-  static boolean le(Object d){return !offline&&d==phone;}
+  static Object low=phone;
+  static void wake(){revision++;}
+  static boolean samePhone(Object b,Object d){return b==low&&d==phone;}
+  static boolean le(Object d){return !offline&&d==low;}
   static boolean enabled(){return true;}
   static boolean safe(){
     if(dropDuringCheck){Voice.nativeSession(null);Voice.nativeSession(phone);}
     return !busy;
   }
-  static boolean reconnectReady(Object d){return le(d)&&!otherOwner;}
+  static boolean reconnectReady(Object d,Voice v,Object phone)throws Exception{if(!v.inspectProfile(phone))return false;return le(d)&&!otherOwner;}
+  static boolean controlCandidate(Object d){return !noGateway&&d==phone;}
   static boolean check(String n){return !busy;}
 }
 public class Test {
   int policy=100,state=0,audio=0,asked=0,conn=2,connects;
-  boolean other;
+  boolean other,denyOnRecheck,refuse;
   UUID id=UUID.randomUUID();
   boolean out=true,multi,allowed=true,idle;
-  public int getConnectionPolicy(Object d){return policy;}
+  public int getConnectionPolicy(Object d){int result=policy;if(denyOnRecheck)policy=0;return result;}
   public int getConnectionState(Object d){return conn;}
   public List<?> getConnectedDevices(){
     if(other)return Collections.singletonList(new Object());
     return conn==2?Collections.singletonList(Link.phone):Collections.emptyList();
   }
-  public boolean connect(Object d){connects++;return true;}
+  public boolean connect(Object d){connects++;return !refuse;}
   public List<?> getCurrentCalls(Object d){return idle?Collections.emptyList():Collections.singletonList(this);}
   public boolean isOutgoing(){return out;}
   public boolean isMultiParty(){return multi;}
@@ -122,7 +136,94 @@ public class Test {
     ok(p.connects==5&&p.asked==0&&Voice.value==null);
     System.err.println("Reconnect checks passed: "+count);
   }
+  static void recovery()throws Exception{
+    Link.timed=true;
+    Voice.enable(true,"-");Voice.nativeSession(Link.phone);
+    Voice v=new Voice();Test p=new Test();v.proxy=p;p.policy=-1;p.conn=0;p.idle=true;
+    ok(v.inspectProfile(Link.phone)&&p.asked==0&&p.connects==0);
+    p.policy=44;ok(!v.inspectProfile(Link.phone));p.policy=-1;
+    p.conn=77;ok(!v.inspectProfile(Link.phone));p.conn=0;
+    v.lost=true;ok(!v.inspectProfile(Link.phone));v.lost=false;
+    v.check();ok(v.previous.matches("V recover [a-f0-9]{16}"));
+    String token=v.recoveryToken;
+    for(int i=0;i<120;i++){Link.wall+=1600;Voice.nativeSession(Link.phone);v.check();}
+    ok(p.connects==0&&p.asked==0&&Voice.session==null&&Voice.value==null);
+    Voice.enable(true,token);v.check();ok(p.connects==0);
+    Voice.enable(true,"r"+token);Voice.nativeSession(null);Voice.nativeSession(Link.phone);v.check();
+    ok(!token.equals(v.recoveryToken)&&p.connects==0);
+    Voice.enable(true,"r"+v.recoveryToken);Link.wall+=4500;v.check();
+    ok(p.connects==0&&v.previous.startsWith("V expired "));
+    Link.wall+=8100;v.check();token=v.recoveryToken;
+    Voice.enable(true,"r"+token);v.check();
+    ok(p.connects==1&&v.previous.equals("V recovering -")&&p.asked==0);
+    p.conn=1;v.check();ok(p.connects==1);
+    p.conn=0;Link.wall+=20001;v.check();ok(v.previous.equals("V recover_failed -"));
+    Voice.enable(true,"r"+token);Link.wall+=40000;v.check();ok(p.connects==1&&!token.equals(v.recoveryToken));
+    Voice.enable(true,"r"+v.recoveryToken);p.refuse=true;v.check();
+    ok(p.connects==2&&v.previous.equals("V recover_failed -"));
+    p.conn=2;v.check();ok(v.previous.equals("V ready -")&&Voice.session!=null);
+    p.policy=100;v.check();ok(v.previous.equals("V ready -")&&Voice.session!=null);
+    p.policy=0;v.check();ok(v.previous.equals("V forbidden -")&&Voice.session==null);
+    p.policy=44;v.check();ok(v.previous.equals("V policy_error -"));
+    for(int i=0;i<9;i++){
+      p.conn=0;p.policy=-1;v=new Voice();v.proxy=p;v.check();
+      Voice.enable(true,"r"+v.recoveryToken);
+      switch(i){
+        case 0:Link.busy=true;break;
+        case 1:Link.offline=true;break;
+        case 2:Link.otherOwner=true;break;
+        case 3:Link.dropDuringCheck=true;break;
+        case 4:p.denyOnRecheck=true;break;
+        case 5:p.other=true;break;
+        case 6:Link.noGateway=true;break;
+        case 7:p.policy=0;break;
+        case 8:Voice.enable(false,"-");break;
+      }
+      v.check();ok(p.connects==2&&p.asked==0&&Voice.value==null&&Voice.session==null);
+      Link.busy=Link.offline=Link.otherOwner=Link.dropDuringCheck=Link.noGateway=p.denyOnRecheck=p.other=false;
+    }
+    Voice.enable(true,"-");Voice.nativeSession(Link.phone);v=new Voice();v.proxy=p;
+    Link.noGateway=true;v.check();ok(v.previous.equals("V no_gateway -"));Link.noGateway=false;
+    p.conn=2;p.policy=100;p.idle=false;p.out=false;v.check();ok(v.previous.equals("V incoming -"));
+    p.out=true;p.multi=true;v.check();ok(v.previous.equals("V multi -"));
+    p.multi=false;p.allowed=false;v.check();ok(v.previous.equals("V route_off -"));
+    p.allowed=true;Link.busy=true;v.check();Link.wall+=111;v.check();ok(v.previous.equals("V sim_busy -"));
+    ok(p.connects==2&&p.asked==0&&Voice.value==null&&Voice.session==null);
+    Link.busy=false;Link.low=new Object();Voice.nativeSession(Link.phone,Link.low);
+    v=new Voice();v.proxy=p;p.conn=0;p.policy=-1;p.idle=true;p.refuse=false;
+    v.check();ok(v.previous.startsWith("V recover ")&&p.connects==2);
+    Voice.enable(true,"r"+v.recoveryToken);v.check();ok(p.connects==3&&p.asked==0);
+    p.conn=2;v.check();ok(v.previous.equals("V ready -")&&Voice.session!=null);
+    p.idle=false;arm(v);ok(p.asked==0&&Voice.value!=null);
+    Voice.enable(true,v.activeToken);p.policy=0;v.check();ok(p.asked==0&&Voice.value==null);
+    p.policy=-1;p.idle=true;Link.offline=true;v.check();
+    ok(Voice.session==null&&v.previous.equals("V policy_live -"));
+    Link.offline=false;v.check();ok(Voice.session!=null);
+    p.conn=0;Link.wall+=61000;Voice.nativeSession(Link.phone,Link.low);v.check();
+    ok(p.connects==3&&Voice.session==null&&v.previous.startsWith("V recover "));
+    Voice.denyStandby=true;p.conn=2;
+    v.check();ok(v.previous.equals("V standby_error -")&&v.lastIssue.equals("D verify denied"));
+    ok(v.proxy==p&&p.connects==3&&p.asked==0&&Voice.session==null&&Voice.value==null);
+    Voice.denyStandby=false;Link.wall+=1000;v.check();
+    ok(v.previous.equals("V standby_error -")&&Voice.session==null);
+    Link.wall+=30001;v.check();ok(v.previous.equals("V ready -")&&Voice.session!=null&&v.lastIssue.equals(""));
+    v.unwatch();Voice.lag=2;v.check();ok(Voice.lag==0&&Voice.session!=null&&v.previous.equals("V ready -"));
+    v.unwatch();Voice.loseMarker=true;v.check();
+    ok(v.lastIssue.equals("D verify io")&&Voice.session==null&&v.proxy==p&&p.asked==0);
+    Link.wall+=31000;Voice.nativeSession(Link.phone,Link.low);Voice.loseMarker=false;Voice.stopOnRead=true;v.check();
+    ok(!Voice.requested&&Voice.session==null&&!v.previous.equals("V ready -"));
+    Voice.stopOnRead=false;Voice.enable(true,"-");Voice.nativeSession(Link.phone,Link.low);
+    p.idle=false;v.check();Link.wall+=120;Voice.loseMarker=true;
+    try{v.check();throw new AssertionError();}catch(java.io.IOException expected){v.failed(expected);}
+    ok(v.lastIssue.equals("D permit io")&&Voice.value==null&&v.activeToken.equals("-")&&p.asked==0);
+    Voice.loseMarker=false;
+    ok(Voice.reason(new java.lang.reflect.InvocationTargetException(new SecurityException("private"))).equals("denied"));
+    ok(Voice.reason(new NoSuchMethodException("private")).equals("api"));
+    v.stage="calls";v.failed(new java.io.IOException("private"));ok(v.lastIssue.equals("D calls io")&&v.proxy==null);
+    System.err.println("Pairing recovery checks passed: "+count);
+  }
   public static void main(String[] args)throws Exception{
+    if(args.length>0&&args[0].equals("recovery")){recovery();return;}
     if(args.length>0){if(!args[0].equals("reconnect"))throw new AssertionError();reconnect();return;}
     Voice v=new Voice(); Test p=new Test();
     v.check();ok(Voice.value==null);

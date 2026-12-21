@@ -24,16 +24,19 @@ def package(path,pairs):
         assert all('..' not in s and not s.startswith('/') for s in z.namelist())
     print(path.name,len(path.read_bytes()),hashlib.sha256(path.read_bytes()).hexdigest())
 module=root/'module'
-files=['compat.sh','action.sh','ctl.sh','customize.sh','mode','manual','module.prop','link.jar','service.sh','skip_mount','uninstall.sh','webroot/control.js','webroot/index.html','worker.sh']
+files=['compat.sh','markers.sh','action.sh','ctl.sh','customize.sh','mode','manual','module.prop','link.jar','service.sh','skip_mount','uninstall.sh','webroot/control.js','webroot/index.html','worker.sh']
 def restricted(raw):
     for tag in [b'removeBond',b'setConnectionPolicy',b'acceptCall',b'terminateCall',b'rejectCall',b'disconnectAudio',b'getNumber',b'screencap',b'bt_auto_reconnect',b'RelayAudio',b'discoverServices',b'getCharacteristic',b'writeDescriptor',b'startRecording']:
         assert tag not in raw,tag
 package(out/(base+'.zip'),[(i,module/i) for i in files])
 with zipfile.ZipFile(out/(base+'.zip')) as z:
     assert z.read('mode')==b'auto\n' and z.read('manual')==b'off\n'
+    assert b'./markers.sh' in z.read('service.sh')
+    markers=z.read('markers.sh')
+    assert all(key in markers for key in (b'zak_link_setup_v4',b'zak_link_manual_ticket_v4'))
     props=dict(i.split('=',1) for i in z.read('module.prop').decode().splitlines())
-    assert props['id']=='songyuan_relay' and props['author']=='Sempron闪龙' and props['versionCode']=='402'
-    assert props['version']=='v0.4.2-beta' and props['name']=='Mi-iPhone-Linkenhance'
+    assert props['id']=='songyuan_relay' and props['author']=='Sempron闪龙' and props['versionCode']=='502'
+    assert props['version']=='v0.5.2-beta' and props['name']=='Mi-iPhone-Linkenhance'
     for name in files:
         assert '外呼'.encode() not in z.read(name)
     with zipfile.ZipFile(io.BytesIO(z.read('link.jar'))) as jar:
@@ -49,7 +52,7 @@ if apk.is_file():
         assert z.testzip() is None and z.read('assets/xposed_init').strip()==b'zak.relay.ManualHook'
         assert not any(k.endswith(('.jks','.pem','.p12','.keystore','.so')) for k in z.namelist())
         raw=z.read('classes.dex')
-        assert all(s in raw for s in [b'Lzak/relay/ManualHook;',b'v042 Bluetooth manual route adapter ready',b'processMessage',b'zak_link_setup_v4',b'setup_query_once',b'early_query_once',b'zak_link_manual_ticket_v4',b'mAcceptCall'])
+        assert all(s in raw for s in [b'Lzak/relay/ManualHook;',b'v052 Bluetooth manual route adapter ready',b'MiL052_',b'standard',b'early',b'setup',b'processMessage',b'zak_link_setup_v4',b'setup_query_once',b'early_query_once',b'zak_link_manual_ticket_v4',b'mAcceptCall'])
         assert b'connectAudio' not in raw
         restricted(raw)
         built=root/'build/apk/aligned.apk'
@@ -62,5 +65,5 @@ src=['README.md','.gitignore','shared/zak/relay/Platform.java','src/Phones.java'
      'stub/android/bluetooth/BluetoothGatt.java','stub/android/bluetooth/BluetoothGattCallback.java',
      'shared/zak/relay/Permit.java','plugin/build.sh','plugin/AndroidManifest.xml','plugin/assets/xposed_init',
      'plugin/res/drawable/ic_link.xml','plugin/src/zak/relay/ManualHook.java',
-     'test/device.py','test/ui.cjs','test/RulesTest.java','test/run.py','test/plugin.py','test/voice.py']+['module/'+p for p in files if p!='link.jar']
+     'test/device.py','test/markers.py','test/ui.cjs','test/RulesTest.java','test/run.py','test/plugin.py','test/voice.py']+['module/'+p for p in files if p!='link.jar']
 package(out/(base+'-source.zip'),[('Mi-iPhone-Linkenhance/'+i,root/i) for i in src])

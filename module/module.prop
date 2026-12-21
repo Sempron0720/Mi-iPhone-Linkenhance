@@ -1,6 +1,6 @@
 id=songyuan_relay
 name=Mi-iPhone-Linkenhance
-version=v0.4.2-beta
-versionCode=402
+version=v0.5.2-beta
+versionCode=502
 author=Sempron闪龙
-description=小米 / REDMI · 澎湃 OS 4 互联保活，自动识别已配对的 iPhone。蓝牙组件匹配时可选手动通话接力。
+description=小米 / REDMI · 澎湃 OS 4 互联保活，自动识别已配对的 iPhone。自动检测手动通话接力和两项提速能力。
