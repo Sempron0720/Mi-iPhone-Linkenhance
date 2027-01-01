@@ -2,6 +2,9 @@
 set -eu
 cd "${0%/*}"
 umask 077
+case "${1:-}" in
+    audio_read|audio_clear|audio_off|audio_on) exec /system/bin/sh ./audio.sh "$1" ;;
+esac
 . ./compat.sh
 cap=$(cat cap.status 2>/dev/null || :)
 case "$cap" in matched|setup|early|standard|version|plugin|android|starting_bt|unreadable|inactive|path|classes|fields|methods|events|hook|service|device) ;; *) cap=pending ;; esac
@@ -94,4 +97,16 @@ if [ "$want" = on ] && [ -r voice.issue ]; then
         case "$phase$reason" in ''|*[!a-z_]*) ;; *) printf 'D %s %s %s\n' "$occurred" "$phase" "$reason" ;; esac
     fi
 fi
-if [ -r link.history ]; then tail -n 32 link.history; fi
+# Only report the observer's last enum. Never treat it as a relay command.
+if [ "$want" = on ] && [ ! -e audio.off ] && [ -r audio.cache ] && [ -r audio.pulse ]; then
+    if read -r prefix sample <audio.cache && [ "$prefix" = B ] && read -r tick health <audio.pulse; then
+        case "$sample" in
+            pending|active|standby|transfer|unconfirmed) limit=22 ;;
+            idle|down|unknown) limit=90 ;;
+            *) limit=0 ;;
+        esac
+        if [ "$limit" -gt 0 ] && age_ok "$tick" "$limit"; then printf 'B %s\n' "$sample"
+        else echo 'B unknown'; fi
+    fi
+elif [ "$want" = on ] && [ -e audio.off ]; then echo 'B off'; fi
+if [ -r link.history ]; then tail -n 512 link.history; fi

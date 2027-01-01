@@ -46,7 +46,7 @@ h2{margin-top:18px}.pairs{margin-top:15px;padding-top:10px;border-top:1px solid 
 #stamp{display:block;font-size:12px;text-align:center;color:var(--muted);margin-top:8px}
 details{padding:14px 16px!important;margin-top:14px}
 summary{font-weight:600;cursor:pointer;font-size:15px}
-#events{margin-top:10px}.when{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#events{margin-top:10px;max-height:60vh;overflow:auto}.when{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 #events .line{border-top:1px solid var(--line);padding:9px 0;font-size:13px}
 
 header{margin-bottom:12px}h1{font-size:25px}
@@ -54,6 +54,7 @@ header{margin-bottom:12px}h1{font-size:25px}
 #refresh{font-size:13px;padding:0 12px}
 #manual{margin-top:12px}#manual strong{font-size:16px}
 #voiceHint,#info{font-size:13px;margin:6px 0 0;color:var(--muted)}
+#speech{font-size:13px;margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line)}#speech.warn{color:var(--warning)}
 #info,#diagnosis{padding:7px 0;color:var(--warning)}
 #manual button[role=switch]{min-height:30px;height:30px;width:52px;border-radius:24px;background:var(--muted);position:relative;padding:0;flex-shrink:0}
 #manual button[role=switch]::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:white;top:3px;left:3px}
@@ -67,6 +68,9 @@ dialog p{font-size:14px;line-height:1.65}
 header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:nowrap}header small{font-size:clamp(10px,3vw,13px)}#refresh{flex-shrink:0;white-space:nowrap}@media(max-width:350px){header h1{font-size:4.75vw}header{gap:4px}header small{font-size:10px}#refresh{padding:0 8px}}
 #compat{margin:3px 0 5px;font-size:13px;font-weight:550}
 #compat.match{color:var(--ok)}#compat.warn{color:var(--warning)}
+#audioLines{font:13px/1.7 system-ui,sans-serif;max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;padding:10px;border-radius:12px;background:var(--bg)}
+#audioBoot{font:inherit;padding:6px;border-radius:8px;background:var(--bg);color:inherit;border:1px solid var(--line)}
+#audioPanel .actions{margin:12px 0}#audioPanel #audioClear{color:var(--warning);background:var(--bg)}
 </style></head>
 <body><main>
 <header><div><h1>Mi-iPhone-Linkenhance</h1><small>澎湃 OS 4 · 互联保活</small></div><button id="refresh">立即复检</button></header>
@@ -89,6 +93,7 @@ header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:n
 <p id="voiceHint">可选功能，需单独启用 LSPosed 插件。</p>
 <button id="take" hidden disabled>转到本机</button>
 <button id="recover" hidden disabled>恢复通话连接</button>
+<p id="speech" class="muted" role="status" hidden></p>
 <p id="diagnosis" class="warn" hidden></p>
 <p id="info" hidden role="status"></p></section>
 <h2>连接模式</h2>
@@ -97,9 +102,20 @@ header h1{font-size:clamp(15px,5.05vw,23px);letter-spacing:-.025em;white-space:n
 <button disabled class="choice" data-mode="watch" aria-pressed="false"><i></i><span><strong>只观察</strong><span class="muted">释放辅助连接，继续查看小米原生连接状态。</span></span></button>
 <button disabled class="choice" data-mode="pause" aria-pressed="false"><i></i><span><strong>暂停守护</strong><span class="muted">停止检测与辅助重连，保留系统自己的连接。</span></span></button>
 </div>
-<details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 32 次变化。记录时间取自本机。</small></details>
+<details class="card" id="audioPanel"><summary>音频异常监测</summary>
+<p id="audioState" role="status">正在读取…</p>
+<small>只读监测。开启手动接力后也会记录语音通道变化。蓝牙和扬声器音量为系统分别保存的数值。播放器与系统输出不一致时会标记提示，无法判断实际响度。</small>
+<div class="actions"><button id="audioSwitch" disabled>关闭监测</button><button id="audioRefresh">刷新记录</button></div>
+<p id="audioAlert" class="warn" hidden></p>
+<label for="audioBoot">查看记录　</label><select id="audioBoot"><option value="log">本次启动</option><option value="previous">上次启动</option></select>
+<pre id="audioLines" tabindex="0"></pre>
+<small>每次启动最多保留 512 条变化。时间取自本机，长按可选取文字。暂停守护会暂停采集。关闭监测保留记录。</small>
+<div class="actions"><button id="audioClear" disabled>清空两次记录</button></div>
+</details>
+<dialog id="audioConfirm"><h2>清空音频记录？</h2><p>本次和上次启动的音频记录都会删除，无法恢复。</p><div class="actions"><button id="keepAudio">取消</button><button id="eraseAudio">清空</button></div></dialog>
+<details class="card"><summary>最近的状态变化</summary><div id="recent"></div><div id="events"></div><small>仅保留最近 512 次变化。记录时间取自本机。</small></details>
 <p class="note">这里显示本机的状态。若 iPhone 仍提示未连接，请打开一次「小米互联服务」。模块不读取通知正文。</p>
-<footer>Sempron闪龙　·　Mi-iPhone-Linkenhance 0.5.2 β</footer></main>
+<footer>Sempron闪龙　·　Mi-iPhone-Linkenhance 0.5.5 β</footer></main>
 <dialog id="consent"><h2>启用手动通话接力？</h2>
 <p>已检测到插件。首次在本机使用时，请先确认通话双方都能听清。</p>
 <p>开启后，本机会提前连接通话控制，可能亮屏。iPhone 拨号接通后，等按钮可用再手动选择本次转接。若系统自行改变语音路径，也可能将声音送到本机。请留意通话隐私。</p>

@@ -9,6 +9,20 @@ public final class Link {
     static Object shell,adapter,manager;
     static Class<?> device,context;
     static long now(){return System.nanoTime()/1000000;}
+    // Keep now() for the mode-feed watchdog and the existing voice worker.
+    static long elapsed()throws Exception{
+        return (Long)Class.forName("android.os.SystemClock").getMethod("elapsedRealtime").invoke(null);
+    }
+    static Object power;
+    static boolean resumeCheck(Policy.Pulse pulse){
+        try{
+            long t=elapsed();
+            if(!pulse.due(t))return false;
+            Boolean interactive=null;
+            if(power!=null)try{interactive=(Boolean)get(power,"isInteractive");}catch(Exception ignored){}
+            return pulse.observe(t,now(),interactive);
+        }catch(Exception ignored){return false;}
+    }
     static Object get(Object o,String name)throws Exception{return o.getClass().getMethod(name).invoke(o);}
     static String address(Object d)throws Exception{
         String a=(String)get(d,"getAddress");
@@ -139,7 +153,14 @@ public final class Link {
     static final class Ticket extends BluetoothGattCallback implements AutoCloseable {
         volatile int state=-1,code=-1;
         Object handle;
-        public void onConnectionStateChange(BluetoothGatt g,int result,int value){code=result;state=value; wake();}
+        private String loss;
+        public synchronized void onConnectionStateChange(BluetoothGatt g,int result,int value){
+            if(state==2&&value==0){
+                loss=result==8?"le_timeout":result==19?"le_remote":result==22?"le_local":"le_lost";
+            }
+            code=result;state=value;wake();
+        }
+        synchronized String takeLoss(){String event=loss;loss=null;return event;}
         void start(Object d)throws Exception{
             handle=device.getMethod("connectGatt",context,boolean.class,BluetoothGattCallback.class,int.class)
                 .invoke(d,shell,true,this,2);
@@ -162,6 +183,7 @@ public final class Link {
     static void input(){
         Thread read=new Thread(()->{
             try(BufferedReader in=new BufferedReader(new InputStreamReader(System.in))){
+                Policy.Pulse pulse=new Policy.Pulse();
                 String line;
                 while((line=in.readLine())!=null){
                     String[] parts=line.split(" ");
@@ -174,8 +196,9 @@ public final class Link {
                     boolean inspect=parts.length==5&&parts[4].equals("probe");
                     if(inspect!=inspectAllowed){inspectAllowed=inspect;change=true;}
                     if(parts.length>=4&&parts[3].equals("refresh")){refreshCount++;change=true;}
-                    if(change)wake();
                     feed=now();
+                    if(line.equals("auto")&&resumeCheck(pulse))change=true;
+                    if(change)wake();
                     if(!mode.equals(line)){mode=line;wake();}
                 }
             }catch(IOException ignored){}finally{stop=true;wake();}
@@ -228,6 +251,13 @@ public final class Link {
         try{
             while(valid()){
                 int rev=revision;
+                if(ticket!=null){
+                    String loss=ticket.takeLoss();
+                    if(loss!=null){
+                        plan.clearWindow();
+                        System.out.println("E "+loss);System.out.flush();
+                    }
+                }
                 String current=mode;
                 if(current.equals("pause")){
                     locked=null;selection="missing";unavailable("paused");waitFor(rev,25000);continue;
@@ -266,29 +296,40 @@ public final class Link {
                 }
                 boolean active=ticket!=null&&ticket.state==2;
                 boolean fault=ticket!=null&&ticket.state==0&&(ticket.code==133||ticket.code==257);
-                long time=now();
+                long time=elapsed();
                 boolean idle=s.idle();
                 Policy.Action action=plan.evaluate(time,true,idle,ticket!=null,fault,physical,owner,active);
                 String tag=owner?"online":physical?"partial":"waiting";
                 if(!idle)tag="busy";
                 else if(action==Policy.Action.RELEASE){
-                    if(safe()){release();tag=fault?"retry":"needs_app";}
-                    else {tag="busy"; plan.retryAt=0;}
+                    if(!safe()){tag="busy";plan.overdue=-1;}
+                    else{
+                        // The phone or MiLink may have rejoined during the idle checks.
+                        Signals fresh=scan();
+                        if(!valid()||rev!=revision||!mode.equals("auto"))continue;
+                        if(!fresh.idle()||!fresh.supported()||(!fault&&fresh.owners!=0)){
+                            plan.overdue=-1;waitFor(rev,2000);continue;
+                        }
+                        if(!fault&&(!le(d)||ticket.state!=2)){plan.clearWindow();continue;}
+                        if(!valid()||rev!=revision||!"auto".equals(mode))continue;
+                        release();plan.released(elapsed());
+                        tag=fault?"gatt_error":"renew";
+                        active=false;
+                    }
                 }else if(action==Policy.Action.OPEN){
                     if(!safe())tag="busy";
                     else if(valid()&&rev==revision&&mode.equals("auto")&&enabled()&&phone.equals(match())&&samePhone(d,phone)&&
                              (Integer)get(d,"getBondState")==12&&valid()&&rev==revision){
                         ticket=new Ticket();ticket.start(d);
-                        if(!owner)tag="waiting";
+                        if(!physical)tag="waiting";
                     }
-                }else if(plan.stalled(time))tag="needs_app";
-                else if(ticket==null&&time<plan.retryAt&&!owner)tag="retry";
+                }else if(plan.stalled(time))tag=s.client?"needs_app":"native_wait";
+                else if(ticket==null&&time<plan.retryAt&&!owner&&!physical)tag="retry";
                 else if(owner&&active)tag="guarded";
                 if(rev!=revision)continue;
                 emit(tag,b,m);
                 // Callbacks wake this wait immediately. No wake lock or active BLE scanning.
-                long delay=owner&&active?75000:physical&&!owner?17000:!physical?48000:20000;
-                if(plan.awaitingOwner(time,Voice.requested,idle,active))delay=2000;
+                long delay=plan.delay(elapsed(),physical,owner,active,plan.awaitingOwner(time,Voice.requested,idle,active));
                 waitFor(rev,delay);
             }
         }finally{stop=true;Voice.enable(false,"-");release();voice.interrupt();voice.join(2000);}
@@ -310,6 +351,7 @@ public final class Link {
             init.getMethod("setBluetoothServiceManager",svc).invoke(null,svc.getConstructor().newInstance());
         manager=context.getMethod("getSystemService",String.class).invoke(shell,"bluetooth");
         adapter=get(manager,"getAdapter");
+        try{power=context.getMethod("getSystemService",String.class).invoke(shell,"power");}catch(Exception ignored){}
     }
     static void failure(Throwable t){
         while(t.getCause()!=null)t=t.getCause();

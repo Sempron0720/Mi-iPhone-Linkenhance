@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const base='/system/bin/sh /data/adb/modules/songyuan_relay/ctl.sh ';
-const commands=Object.freeze({status:base+'status',refresh:base+'refresh',allow:base+'allow',refuse:base+'refuse',take:base+'take',recover:base+'recover',auto:base+'auto',watch:base+'watch',pause:base+'pause'});
+const commands=Object.freeze({audio_read:base+'audio_read',audio_on:base+'audio_on',audio_off:base+'audio_off',audio_clear:base+'audio_clear',status:base+'status',refresh:base+'refresh',allow:base+'allow',refuse:base+'refuse',take:base+'take',recover:base+'recover',auto:base+'auto',watch:base+'watch',pause:base+'pause'});
 const descriptions={
   guarded:['小米服务和辅助连接都在线','断开后，蓝牙系统会在 iPhone 可用时尝试回连。','ok'],
   online:['小米服务已连接','检测到小米互联服务持有低功耗蓝牙连接。','ok'],
@@ -10,7 +10,11 @@ const descriptions={
   lost:['未检测到蓝牙连接','当前仅观察。请确认两机在附近，蓝牙已开启。','warn'],
   waiting:['等待 iPhone 回到附近','正在等待蓝牙系统建立低功耗连接。'],
   partial:['等待小米服务接入','蓝牙已连上，尚未确认小米互联服务接入。'],
-  needs_app:['请打开小米互联服务','低功耗蓝牙已连上，但未看到小米接入。请在 iPhone 上打开一次应用。','warn'],
+  needs_app:['小米服务尚未接入','蓝牙已连接，正在保留连接等待小米服务接入。可在 iPhone 打开一次「小米互联服务」。','warn'],
+  native_wait:['未检测到小米服务注册','蓝牙已连接，正在等待本机小米互联服务注册。请检查两台手机的互联开关。','warn'],
+  renew:['小米服务接入超时','已释放本模块的辅助连接，稍后自动重试。','warn'],
+  gatt_error:['辅助连接请求异常','系统报告蓝牙连接错误，稍后自动重试。','warn'],
+  le_timeout:['辅助蓝牙连接超时'],le_remote:['辅助连接断开 · 对端结束'],le_local:['辅助连接断开 · 本机结束'],le_lost:['辅助蓝牙连接中断'],
   no_target:['未识别到已配对的 iPhone','请确认已完成小米互联配对，打开 iPhone 上的「小米互联服务」后复检。','warn'],
   multiple:['暂未确认互联设备','已暂停辅助连接。请检查小米互联和蓝牙配对记录后复检。','warn'],
   other_owner:['小米服务连接的设备不明确','无法确认当前连接属于这台 iPhone，暂不干预。请检查小米互联配对。','warn'],
@@ -20,7 +24,7 @@ const descriptions={
   settings:['互联开关未就绪','请确认飞行模式已关闭，小米互联和 iPhone 通知同步已开启。','warn'],
   bt_off:['蓝牙未开启','模块不会自行打开蓝牙。'],
   busy:['暂缓调整连接','正在通话或无法确认空闲，稍后自动检查。'],
-  retry:['稍后再试','已释放辅助连接，等待系统恢复。'],
+  retry:['等待自动重试','本机运行时最多等待 2 分钟再尝试辅助连接。休眠时可能延后。'],
   unknown:['无法判断连接','系统暂未提供明确的连接状态，稍后会自动复检。','warn'],
   starting:['正在启动','等待系统提供蓝牙服务。'],
   conflict:['原作者模块仍在运行','请停用 bt_auto_reconnect 并重启本机。','warn'],
@@ -60,25 +64,47 @@ function time(stamp){
   const d=new Date(stamp*1000);
   return String(d.getMonth()+1)+'/'+d.getDate()+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');
 }
+let previousHistory=null;
+function duration(seconds){
+  const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;
+  return [h&&h+' 小时',m&&m+' 分钟',s&&s+' 秒'].filter(Boolean).join(' ')||'不足 1 秒';
+}
 function log(lines){
+  const key=lines.join('\n');
+  if(previousHistory===key)return;
   const node=$('events');node.replaceChildren();
-  let down=0,recovered=0;
-  for(const line of lines){
-    const [stamp,...fields]=line.split(' '),m=row.exec(fields.join(' '));
-    if(!m||!/^\d{9,11}$/.test(stamp)) continue;
-    if(m[2]==='x'){down=0;continue;}
-    if(m[2]==='0'&&!down)down=Number(stamp);
-    if(down&&m[2]==='1'&&m[3]==='1'){recovered=Number(stamp)-down;down=0;}
-  }
-  $('recent').textContent=down?'低功耗连接从 '+time(down)+' 起中断':recovered>0?'上次检测到断开至小米服务重新接入约 '+recovered+' 秒':'最近记录中暂无完整断线周期';
-  for(const line of lines.slice(-32).reverse()){
+  let down=0,seen=false,partial=false,recovered='';
+  const entries=[];
+  for(const line of lines.slice(-512)){
     const [stamp,...fields]=line.split(' '),m=row.exec(fields.join(' '));
     if(!m||!Object.hasOwn(descriptions,m[1])||!/^\d{9,11}$/.test(stamp))continue;
+    const tag=m[1],t=Number(stamp);
+    let title=descriptions[tag][0];
+    // Measure the whole MiLink outage, including periods with BLE only.
+    if(tag.startsWith('le_')){
+      // A callback can be followed by immediate recovery. It is not proof of a MiLink outage.
+    }else if(m[2]==='x'){
+      down=0;seen=false;recovered='';
+    }else if(m[3]==='0'&&!down){
+      down=t;partial=!seen;
+    }else if(m[3]==='1'){
+      if(down&&t>=down){
+        const span=(partial?'至少 ':'约 ')+duration(t-down);
+        title+=' · 恢复用时'+span;
+        recovered='小米服务上次恢复用时'+span;
+      }
+      down=0;seen=true;
+    }
+    entries.push([stamp,title]);
+  }
+  $('recent').textContent=down?'从 '+time(down)+' 起未检测到小米服务接入':recovered||'最近记录中暂无完整断线周期';
+  for(const [stamp,title] of entries.reverse()){
     const item=document.createElement('div'),when=document.createElement('span'),event=document.createElement('span');
-    item.className='line';when.className='when';when.textContent=time(stamp);event.textContent=descriptions[m[1]][0];
+    item.className='line';when.className='when';when.textContent=time(stamp);event.textContent=title;
     item.append(when,event);node.append(item);
   }
   if(!node.childElementCount)node.textContent='暂无记录';
+  previousHistory=key;
 }
 const labels={
   off:'手动接力已关闭。',
@@ -106,7 +132,7 @@ const labels={
   error:'通话状态检查遇到异常，将自动复查。互联保活仍在运行。'
 };
 const notes={
-  version:'未确认插件版本。请覆盖安装 0.5.2 APK，并在 LSPosed 中只勾选蓝牙后重启。',
+  version:'未确认插件版本。请覆盖安装 0.5.5 APK，并在 LSPosed 中只勾选蓝牙后重启。',
   plugin:'没有检测到插件。请先安装 APK，在 LSPosed 中只勾选「蓝牙」并重启。',
   changed:'兼容性已变化，正在重新检查。',mode:'请先选择自动保连。',stale:'通话已变化，请重新确认。',
   sent:'已提交本次请求，请等实际语音连接建立。'
@@ -122,7 +148,7 @@ const capabilities={
   standard:['插件已加载 · 标准接力可用','本机通话接口已通过检查。使用系统原有刷新速度，实际通话效果需验证。'],
   starting_bt:['等待蓝牙进程','请确认蓝牙已开启，稍等片刻后点「立即复检」。'],
   unreadable:['仅保活 · 无法读取插件状态','无法确认当前蓝牙进程中的检测结果。请确认蓝牙已启动，再点「立即复检」。'],
-  inactive:['仅保活 · 未检测到插件加载','在 LSPosed 启用 0.5.2 插件，作用域只选「蓝牙」，重启后点「立即复检」。'],
+  inactive:['仅保活 · 未检测到插件加载','在 LSPosed 启用 0.5.5 插件，作用域只选「蓝牙」，重启后点「立即复检」。'],
   path:['仅保活 · 未确认系统蓝牙来源','插件仅支持系统自带的蓝牙组件。'],
   classes:['仅保活 · 缺少通话类','系统蓝牙组件没有提供所需的 HFP 通话类。'],
   fields:['仅保活 · 通话字段不兼容','通话设备或接管状态字段与插件要求不符。'],
@@ -130,7 +156,7 @@ const capabilities={
   events:['仅保活 · 蓝牙事件不兼容','系统通话事件编号与插件要求不符。'],
   hook:['仅保活 · 插件注册失败','已找到通话接口，但 LSPosed 未能注册回调。请检查框架日志。'],
   plugin:['仅保活 · 未安装插件','需要接力时，请安装同版 LSPosed 插件并重启。保活可独立使用。'],
-  version:['仅保活 · 需要更新插件','请覆盖安装 0.5.2 APK，核对 LSPosed 作用域后重启。保活可独立使用。'],
+  version:['仅保活 · 需要更新插件','请覆盖安装 0.5.5 APK，核对 LSPosed 作用域后重启。保活可独立使用。'],
   profile:['等待核验通话控制','请选择自动保连，等小米互联接入后点「立即复检」。'],
   no_proxy:['仅保活 · 通话服务未就绪','未能绑定系统蓝牙免提客户端。请确认原生通话流转可用，再点「立即复检」。'],
   bad_proxy:['仅保活 · 通话接口异常','系统未能返回有效的连接策略、设备列表或通话控制状态。'],
@@ -147,6 +173,35 @@ const stages={
 };
 const causes={denied:'系统拒绝访问',api:'接口不匹配',io:'读写或校验失败',value:'返回值异常',
   exception:'执行异常',rejected:'系统未接受请求',unavailable:'服务未就绪或绑定超时'};
+const speechLabels={
+  idle:'待机 · 未建立语音',active:'语音通道已建立',pending:'语音连接中',
+  transfer:'转接时语音连接持续 15 秒，仍未建立',standby:'待机时语音连接持续 30 秒，可能卡住',
+  unconfirmed:'语音状态与系统通道不一致，待复查',unknown:'暂时无法核实',
+  down:'未检测到已连接的通话控制',off:'监测已关闭'
+};
+function speechInfo(lines,call){
+  const el=$('speech');
+  el.hidden=true;
+  if(!manual)return;
+  const entry=lines.find(l=>l.startsWith('B '));
+  let key=entry?entry.slice(2):'unknown';
+  if(!Object.hasOwn(speechLabels,key))key='unknown';
+  const state=call.split(' ')[2];
+  // A call transition may precede the next monitor sample.
+  if(key!=='off'){
+    if(key==='standby'&&state!=='ready')key='unknown';
+    if(key==='transfer'&&!['asking','failed'].includes(state))key='unknown';
+    if(key==='active'&&!['routed','incoming','multi'].includes(state))key='unknown';
+    if(key==='down'&&['ready','select','asking','routed'].includes(state))key='unknown';
+    if(key==='idle'&&!['ready','select'].includes(state))key='unknown';
+  }
+  const warn=key==='standby'||key==='transfer';
+  if(key==='standby')$('voiceHint').textContent='通话控制已连接。';
+  if(key==='transfer')$('voiceHint').textContent='通话控制已连接，尚未确认音频转接。';
+  el.className=warn?'warn':'muted';
+  el.textContent='语音监测 · '+(key==='idle'&&state==='select'?'本机未接入语音':speechLabels[key])+(warn?'。请先用 iPhone 通话。模块不会强制重连。':'');
+  el.hidden=false;
+}
 function diagnosis(lines){
   const el=$('diagnosis');el.hidden=true;el.textContent='';
   if(!manual)return;
@@ -200,7 +255,8 @@ async function update(action='status'){
     $('stamp').textContent=cols[5]==='0'?'':'最近检测　'+time(cols[5]);
     const direct=lines[0]==='H direct';
     if(direct)lines.shift();
-    log(lines);voice(call,action,compat,s);diagnosis(lines);
+    const eventLines=lines.filter(l=>!l.startsWith('B '));
+    log(eventLines);voice(call,action,compat,s);diagnosis(eventLines);speechInfo(lines,call);
     if(direct)$('compat').textContent+=' · 通话接口直检通过';
     if(['offline','disabled','denied','launcher','device','error','conflict'].includes(s)){
       $('take').disabled=true;$('enable').disabled=!manual;
@@ -211,7 +267,7 @@ async function update(action='status'){
     for(const id of ['ble','owner','helper'])show(id,'—',false);
     $('compat').textContent='未获取到兼容性状态';$('voiceHint').textContent='';$('take').hidden=true;
     $('recover').hidden=true;$('recover').disabled=true;token='-';
-    $('diagnosis').hidden=true;$('stamp').textContent='';$('enable').disabled=true;$('take').disabled=true;
+    $('speech').hidden=true;$('diagnosis').hidden=true;$('stamp').textContent='';$('enable').disabled=true;$('take').disabled=true;
   }finally{pending=false;$('refresh').disabled=false;}
 }
 $('refresh').onclick=()=>update(current==='pause'?'status':'refresh');
@@ -234,3 +290,83 @@ async function poll(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)update();});
 poll();
+
+// Separate, on-demand view. Audio controls never use relay authorization tokens.
+const audioLabels={
+  speaker:'扬声器',bt:'蓝牙',le:'低功耗耳机',wired:'有线',other:'其他',both:'蓝牙和扬声器',multi:'多个输出','-':'未知',
+  failed:'未转接',checking:'核对中',ready:'待机',routed:'已转接',select:'可转接',incoming:'来电',asking:'转接中',connecting:'连接中',
+  waiting:'等待',returned:'已返回',off:'关闭',blocked:'受限',recovering:'恢复中',unknown:'未知',
+  started:'播放开始',paused:'播放暂停',stopped:'播放停止',released:'播放器释放',
+  mismatch:'输出不一致',fallback:'蓝牙转外放',check:'蓝牙可用时外放'
+};
+const audioStates={starting:'等待首次采样',ok:'监测中',paused:'守护已暂停',disabled:'模块已停用',off:'监测已关闭',stale:'采样超时',unavailable:'无法读取媒体输出'};
+let audioBusy=false,audioEnabled=true,audioLogs={log:[],previous:[]};
+function drawAudio(){
+  let warning='';
+  const out=[],label=v=>audioLabels[v]||'未知';
+  for(const line of audioLogs[$('audioBoot').value].slice().reverse()){
+    const [date,clock,event,v,system,player,bt,sp,vol,max,play,mute,relay]=line.split(' ');
+    const stamp=date+' '+clock;
+    let text='';
+    if(event==='speech'&&Object.hasOwn(speechLabels,v)){
+      const flag=v==='transfer'||v==='standby';
+      text=(flag?'⚠ ':'')+'语音监测 · '+speechLabels[v];
+      if(flag&&!warning)warning='最近需核对　'+stamp+' '+speechLabels[v];
+    }else if(event==='sample'){
+      if(v==='unknown')text='系统未提供媒体输出';
+      else{
+        if(['mismatch','fallback','check'].includes(v)){
+          text='⚠ '+label(v)+'\n';
+          if(!warning)warning='最近需核对　'+stamp+' '+label(v)+'。也可能是手动切换。';
+        }
+        text+=(play==='1'?'播放中':'未见媒体播放')+' · 系统 '+label(system)+' · 播放器 '+(play==='1'?label(player):'—');
+        text+='\n扬声器 '+sp+'　蓝牙 '+vol+'　上限 '+max+(mute==='1'?' · 静音':'');
+        text+='\n蓝牙媒体设备 '+({'1':'可用','0':'未列出'}[bt]||'未知')+' · 接力 '+label(relay);
+      }
+    }else if(event==='jump'){
+      text='⚠ '+label(v)+'音量突升 '+system+' → '+player+' / '+bt;
+      if(!warning)warning='最近需核对　'+stamp+' '+text;
+    }else if(event==='transition'){
+      text='⚠ 蓝牙输出后出现扬声器播放记录';
+      if(!warning)warning='最近需核对　'+stamp+' '+text;
+    }else if(event==='a2dp')text='蓝牙媒体输出 '+({off:'取消',on:'启用',change:'切换'}[v]||'变化');
+    else if(event==='player')text=label(v);
+    else if(event==='output')text='播放器输出更新 · '+label(v);
+    else if(event==='avrcp')text='蓝牙音量指令 · '+v;
+    else if(event==='request')text='媒体音量请求 · '+v;
+    if(text)out.push(stamp+'　'+text);
+  }
+  $('audioAlert').hidden=!warning;$('audioAlert').textContent=warning;
+  $('audioLines').textContent=out.join('\n\n')||'暂无记录';
+  $('audioLines').scrollTop=0;
+}
+async function refreshAudio(action='audio_read'){
+  if(audioBusy)return;
+  audioBusy=true;
+  $('audioSwitch').disabled=$('audioRefresh').disabled=$('audioClear').disabled=true;
+  try{
+    const [head,...lines]=(await invoke(action)).split('\n');
+    const state=head.split(' ')[1];
+    if(!head.startsWith('A ')||!Object.hasOwn(audioStates,state))throw Error();
+    audioEnabled=state!=='off';
+    $('audioState').textContent=audioStates[state];
+    $('audioSwitch').textContent=audioEnabled?'关闭监测':'开启监测';
+    $('audioSwitch').disabled=state==='disabled';
+    let section='';
+    audioLogs={log:[],previous:[]};
+    for(const l of lines){
+      if(l==='audio.log'||l==='audio.previous')section=l.slice(6);
+      else if(section&&/^\d\d-\d\d [0-9:.]+ [a-z_0-9 -]+$/.test(l))audioLogs[section].push(l);
+    }
+    $('audioClear').disabled=!(audioLogs.log.length+audioLogs.previous.length);
+    drawAudio();
+  }catch(e){$('audioState').textContent='读取失败，请检查 KernelSU 和模块版本';}
+  finally{audioBusy=false;$('audioRefresh').disabled=false;}
+}
+$('audioPanel').ontoggle=()=>{if($('audioPanel').open)refreshAudio();};
+$('audioBoot').onchange=drawAudio;
+$('audioRefresh').onclick=()=>refreshAudio();
+$('audioSwitch').onclick=()=>refreshAudio(audioEnabled?'audio_off':'audio_on');
+$('audioClear').onclick=()=>$('audioConfirm').showModal();
+$('keepAudio').onclick=()=>$('audioConfirm').close();
+$('eraseAudio').onclick=()=>{$('audioConfirm').close();refreshAudio('audio_clear');};

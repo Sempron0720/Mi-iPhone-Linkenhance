@@ -9,15 +9,18 @@ const assert=require('node:assert/strict'),path=require('node:path'),{pathToFile
     window.calls=[];window.compat='matched auto';window.event='';
     window.mode='auto';window.mockVoice='off off - ok';
     window.ksu={exec(cmd,opts,key){
-      if(!/^\/system\/bin\/sh \/data\/adb\/modules\/songyuan_relay\/ctl.sh (auto|watch|pause|status|refresh|allow|refuse|(take|recover) [a-f0-9]{16})$/.test(cmd))throw Error('unexpected command');
+      if(!/^\/system\/bin\/sh \/data\/adb\/modules\/songyuan_relay\/ctl.sh (audio_(read|clear|on|off)|auto|watch|pause|status|refresh|allow|refuse|(take|recover) [a-f0-9]{16})$/.test(cmd))throw Error('unexpected command');
       const action=cmd.split(' ')[2];
       window.calls.push(action);
+      if(action.startsWith('audio_')){
+        return window[key](0,action==='audio_clear'?'A starting':(action==='audio_off'?'A off':'A ok')+'\naudio.previous\n12-25 23:17:46.123 a2dp off\naudio.log\n12-25 23:20:10 speech standby\n12-25 23:20:11 sample mismatch bt speaker 1 11 30 150 1 0 ready','');
+      }
       if(['auto','watch','pause'].includes(action)){window.mode=action;window.mockVoice='off off - ok';}
       if(action==='allow')window.mockVoice='on select 1122334455667788 ok';
       if(action==='take')window.mockVoice='on asking - sent';
       if(action==='recover')window.mockVoice='on recovering - sent';
       if(action==='refuse')window.mockVoice='off off - ok';
-      window[key](0,window.mode+' '+(window.event||({auto:'guarded 1 1 2',watch:'online 1 1 0',pause:'paused x x 0'}[window.mode]))+' 1797740249\nV '+window.mockVoice+'\nC '+window.compat+'\n'+(window.issue||'')+'1797740225 waiting 0 0 1\n1797740249 guarded 1 1 2','');
+      window[key](0,window.mode+' '+(window.event||({auto:'guarded 1 1 2',watch:'online 1 1 0',pause:'paused x x 0'}[window.mode]))+' 1797740249\nV '+window.mockVoice+'\nC '+window.compat+'\n'+(window.issue||'')+(window.mockSpeech||'')+(window.logFixture||'1797740225 waiting 0 0 1\n1797740249 guarded 1 1 2'),'');
     }};
  });
  await page.goto(pathToFileURL(path.resolve(__dirname,'../module/webroot/index.html')).href);
@@ -68,7 +71,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),{pathToFile
  assert.equal(await page.locator('#pairHelp,#peer').count(),0);
  const simpleUI=async()=>assert.doesNotMatch(await page.locator('body').textContent(),/多台|配对目标|别名|MiLink-iPhone/);
  await simpleUI();
- await page.locator('details summary').click();assert.equal(await page.locator('#events>.line').count(),2);
+ await page.locator('details:not(#audioPanel) summary').click();assert.equal(await page.locator('#events>.line').count(),2);
  assert.match(await page.locator('#recent').textContent(),/24 秒/);
  await page.locator('#refresh').click();assert.equal((await page.evaluate(()=>window.calls)).at(-1),'refresh');
  await page.locator('#enable').click();await page.locator('#cancel').click();assert.equal(await page.locator('#enable').getAttribute('aria-checked'),'false');
@@ -98,7 +101,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),{pathToFile
    await page.evaluate(c=>{window.compat=c+' auto';window.mockVoice='on select 1122334455667788 ok';},cap);
    await page.locator('#refresh').click();
    assert(await page.locator('#enable').isDisabled());assert(await page.locator('#take').isHidden());
-   if(cap==='version')assert((await page.locator('#voiceHint').textContent()).includes('0.5.2 APK'));
+   if(cap==='version')assert((await page.locator('#voiceHint').textContent()).includes('0.5.5 APK'));
    assert.equal(await page.locator('#enable').getAttribute('aria-checked'),'false');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  }
@@ -115,6 +118,58 @@ const assert=require('node:assert/strict'),path=require('node:path'),{pathToFile
  await page.evaluate(()=>{window.compat='matched missing';window.event='no_target x x 0';});
  await page.locator('#refresh').click();
  await simpleUI();assert(await page.locator('#enable').isDisabled());
+ await page.evaluate(()=>{
+   window.compat='matched auto';window.event='native_wait 1 0 2';
+   window.logFixture='1797740200 guarded 1 1 2\n1797740225 le_timeout x x 0\n1797740225 partial 1 0 2\n1797740345 native_wait 1 0 2\n1797740720 renew 1 0 0\n1797740750 retry 0 0 0\n1797746787 online 1 1 0';
+ });
+ await page.locator('#refresh').click();
+ assert.match(await page.locator('#state').textContent(),/未检测到小米服务注册/);
+ assert.match(await page.locator('#recent').textContent(),/约 1 小时 49 分钟 22 秒/);
+ assert.match(await page.locator('#events').textContent(),/辅助蓝牙连接超时/);
+ assert.match(await page.locator('#events').textContent(),/小米服务接入超时/);
+ await page.evaluate(()=>{window.logFixture='1797740225 partial 1 0 2\n'.repeat(511)+'1797746787 guarded 1 1 2';});
+ await page.locator('#refresh').click();
+ assert.equal(await page.locator('#events>.line').count(),512);
+ assert.match(await page.locator('#recent').textContent(),/至少 1 小时 49 分钟 22 秒/);
+ await page.evaluate(()=>{window.logFixture='1797740225 partial 1 0 2\n1797740230 paused x x 0\n1797746787 online 1 1 0';});
+ await page.locator('#refresh').click();
+ assert.match(await page.locator('#recent').textContent(),/暂无完整/);
+ await page.evaluate(()=>{window.logFixture='';});
+ const checkSpeech=async(state,signal,pattern)=>{
+   await page.evaluate(([state,signal])=>{
+     window.compat='matched auto';window.event='';window.mockVoice='on '+state+' - ok';
+     window.mockSpeech='B '+signal+'\n';
+   },[state,signal]);
+   await page.locator('#refresh').click();
+   assert(await page.locator('#speech').isVisible());
+   assert.match(await page.locator('#speech').textContent(),pattern);
+ };
+ await checkSpeech('ready','standby',/30 秒/);
+ assert.doesNotMatch(await page.locator('#voiceHint').textContent(),/待机/);
+ await checkSpeech('failed','transfer',/15 秒/);
+ await checkSpeech('select','transfer',/无法核实/);
+ await checkSpeech('select','idle',/未接入语音/);
+ await checkSpeech('routed','active',/通道已建立/);
+ await checkSpeech('ready','idle',/未建立语音/);
+ assert.equal(await page.locator('#speech').getAttribute('class'),'muted');
+ await page.evaluate(()=>{window.mockVoice='off off - ok';});
+ await page.locator('#refresh').click();
+ assert(await page.locator('#speech').isHidden());
+ await page.locator('#audioPanel summary').click();
+ await page.waitForFunction(()=>document.getElementById('audioState').textContent==='监测中');
+ assert.match(await page.locator('#audioAlert').textContent(),/输出不一致/);
+ assert.match(await page.locator('#audioLines').textContent(),/扬声器 11.*蓝牙 30.*上限 150/);
+ assert.match(await page.locator('#audioLines').textContent(),/语音监测.*30 秒/);
+ await page.locator('#audioBoot').selectOption('previous');
+ assert.match(await page.locator('#audioLines').textContent(),/蓝牙媒体输出 取消/);
+ await page.locator('#audioSwitch').click();
+ assert.equal(await page.locator('#audioState').textContent(),'监测已关闭');
+ await page.locator('#audioSwitch').click();
+ await page.locator('#audioClear').click();await page.locator('#keepAudio').click();
+ assert.equal(await page.evaluate(()=>window.calls.includes('audio_clear')),false);
+ await page.locator('#audioClear').click();await page.locator('#eraseAudio').click();
+ assert.equal(await page.locator('#audioLines').textContent(),'暂无记录');
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.evaluate(()=>delete window.ksu);await page.locator('#refresh').click();
  assert(await btn('auto').isDisabled());assert.deepEqual(errors,[]);
  console.log('WebUI passed including history, observation, pause, narrow screen, no bridge.');

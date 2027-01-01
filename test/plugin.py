@@ -50,7 +50,7 @@ public class Suite {
    boolean live=setup||early||grade.equals("standard");
    ok((XposedBridge.listener!=null)==live);
    boolean reported=false;
-   for(Thread t:Thread.getAllStackTraces().keySet())if(t.getName().equals("MiL052_"+grade)&&t.isDaemon())reported=true;
+   for(Thread t:Thread.getAllStackTraces().keySet())if(t.getName().equals("MiL055_"+grade)&&t.isDaemon())reported=true;
    ok(reported);
    if(!live){System.out.println("Rejected "+grade);return;}
    for(int i=0;i<20;i++){

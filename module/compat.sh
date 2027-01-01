@@ -12,10 +12,10 @@ adapter_state() {
     dir=/proc/$bp
     if ! grep -Eq '^Uid:[[:space:]]+1002[[:space:]]+1002[[:space:]]' "$dir/status" 2>/dev/null ||
        [ ! -r "$dir/task/$bp/comm" ]; then echo unreadable; return; fi
-    state=$(grep -h '^MiL052_' "$dir"/task/*/comm 2>/dev/null) || :
+    state=$(grep -h '^MiL055_' "$dir"/task/*/comm 2>/dev/null) || :
     case "$state" in
-        MiL052_matched|MiL052_setup|MiL052_early|MiL052_standard|MiL052_classes|MiL052_fields|MiL052_methods|MiL052_events|MiL052_hook|MiL052_path)
-            if [ "$(/system/bin/pidof com.android.bluetooth 2>/dev/null)" = "$bp" ]; then echo "${state#MiL052_}"
+        MiL055_matched|MiL055_setup|MiL055_early|MiL055_standard|MiL055_classes|MiL055_fields|MiL055_methods|MiL055_events|MiL055_hook|MiL055_path)
+            if [ "$(/system/bin/pidof com.android.bluetooth 2>/dev/null)" = "$bp" ]; then echo "${state#MiL055_}"
             else echo starting_bt; fi ;;
         '') echo inactive ;;
         *) echo unreadable ;;
@@ -29,6 +29,6 @@ capability() {
     elif ! /system/bin/pm path com.milink.service 2>/dev/null | grep -q '^package:'; then echo service
     elif [ "$(/system/bin/getprop ro.build.version.sdk)" -lt 36 ]; then echo android
     elif ! /system/bin/pm path zak.relay.manual 2>/dev/null | grep -q '^package:'; then echo plugin
-    elif ! /system/bin/dumpsys -t 4 package zak.relay.manual 2>/dev/null | grep -Eq '^[[:space:]]*versionCode=502([[:space:]]|$)'; then echo version
+    elif ! /system/bin/dumpsys -t 4 package zak.relay.manual 2>/dev/null | grep -Eq '^[[:space:]]*versionCode=505([[:space:]]|$)'; then echo version
     else adapter_state; fi
 }

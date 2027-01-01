@@ -1,8 +1,8 @@
-# Mi-iPhone-Linkenhance 0.5.2 的构建与验证
+# Mi-iPhone-Linkenhance 0.5.5 的构建与验证
 
 作者 Sempron闪龙
 
-主模块和 LSPosed 插件均为 0.5.2 Beta（versionCode 502）。打包时核对两个组件的版本信息。
+主模块和 LSPosed 插件均为 0.5.5 Beta（versionCode 505）。打包时核对两个组件的版本信息。
 
 源码包只含两个组件的源文件、资源、构建脚本、测试和说明。工作目录为解压后的 Mi-iPhone-Linkenhance。构建工具放在包外，以下变量请使用绝对路径。本次使用 Java 17、Eclipse ECJ 3.38.0、D8 8.13.25、Android SDK Platform 36、Build Tools 36.0.0、传统 Xposed API 82、Python 3、zip 和 POSIX sh。把 ECJ 和 R8 的 JAR 放入 RELAY_TOOLS 目录，命名为 ecj.jar、r8.jar。
 
@@ -15,6 +15,9 @@ export BUILD_TOOLS=/absolute/path/to/sdk/build-tools/36.0.0
 export XPOSED_API=/absolute/path/to/api-82.jar
 sh build.sh
 python3 -B test/run.py
+python3 -B test/run.py recovery
+python3 -B test/audio.py
+python3 -B test/speech.py
 python3 -B test/markers.py
 python3 -B test/voice.py
 python3 -B test/voice.py reconnect
@@ -33,10 +36,10 @@ test/run.py 模拟监督脚本，test/voice.py 在主机替换系统时钟和设
 ## 兼容性检测
 
 - 安装和运行均核对品牌 Xiaomi 或 Redmi、版本号以 `OS4.` 开头、Android API 33～37。保活还要求存在小米互联服务、可用的蓝牙状态信息、启用的互联与通知同步，以及能确认通话空闲。安装成功不能证明设备已实测。
-- 守护脚本以 KernelSU 权限启动。蓝牙工作进程降至 shell UID 2000，通过已有配对和缓存的蓝牙服务标识辨认目标。只用低功耗自动连接，不扫描、不读取特征值、不重新配对。核对小米服务持有者的完整或脱敏地址，同后缀冲突时暂停。最近 32 条记录只保存时间和状态词。
+- 守护脚本以 KernelSU 权限启动。蓝牙工作进程降至 shell UID 2000，通过已有配对和缓存的蓝牙服务标识辨认目标。只用低功耗自动连接，不扫描、不读取特征值、不重新配对。核对小米服务持有者的完整或脱敏地址，同后缀冲突时暂停。最近 512 条记录只保存时间和状态词。
 - 接力另要求 Android API 36 或 37、系统包与进程 com.android.bluetooth、UID 1002、系统应用标记、系统安装路径和同版本插件。插件检查 HFP 通话类、字段类型、可写性、方法签名和事件编号。通过核心检查并注册回调成功后，才报告可用。接口相同不能保证不同 ROM 的行为完全相同。
 - 两项提速共用通话状态和列表查询接口。拨号补查另检查 CALLSETUP 和消息队列查询，接通提速另检查 CALL 和待处理操作队列。各项独立降级，公共查询接口不匹配时保留标准接力。
-- 插件用一个休眠的守护线程标记当前进程的检测结果，名称带版本前缀 MiL052_，无定时唤醒。主模块检查单一蓝牙 PID、UID、标记和插件版本。无标记、标记冲突或无法读取时不启用接力。启动阶段有限重试，用户开启接力时再次检查，开启后定期复核。该标记仅用于报告状态，通话仍需逐次验证许可。
+- 插件用一个休眠的守护线程标记当前进程的检测结果，名称带版本前缀 MiL055_，无定时唤醒。主模块检查单一蓝牙 PID、UID、标记和插件版本。无标记、标记冲突或无法读取时不启用接力。启动阶段有限重试，用户开启接力时再次检查，开启后定期复核。该标记仅用于报告状态，通话仍需逐次验证许可。
 - 每次查询与转接许可都绑定启动计数、单调时间和目标设备，转接许可还绑定当前通话 UUID。系统临时标记只保存启动计数、时间和摘要。查询许可有效期 240 秒，音频许可 60 秒，持续通话中续期。接力沿用接通后提前刷新与连续通话补查。只在处理匹配的音频事件时临时调整接管标志，返回后恢复。不主动拨号、接听、挂断或启动录音。
 - 为支持覆盖升级，沿用模块 ID `songyuan_relay`、插件包名 `zak.relay.manual` 和原签名。请将主模块和插件一同升级，重启后重新开启接力。
 
@@ -69,3 +72,19 @@ REDMI K100 Pro Max，澎湃 OS 4.0.9.0.XGNCNXM，搭配 iPhone 17 Pro Max（iOS 
 在 K100 Pro Max 上模拟缺失服务标题，真实接口只读查询通过。标记通道在电脑和 Android shell 中均使用模拟设置测试。
 
 小米 17 Max（澎湃 OS 4.0.3）搭配 iPhone 14 Pro Max（iOS 16.3.1），测试用户反馈 0.5.2 Beta 使用正常。
+
+
+### 0.5.3 音频监测
+
+独立进程 audio.sh 通过系统 awk 或 KernelSU BusyBox awk 筛选 dumpsys media.audio_policy 与 audio，只允许固定时间格式、状态枚举和音量索引进入日志。通过文件锁和同目录原子替换串行化写入与清空。按 boot_id 区分重启，同一启动的进程重启不会轮换。主进程与插件不消费监测结果。test/audio.py 使用模拟转储和启动标识测试解析及轮换，文件锁需在设备验证。
+
+### 0.5.4 语音异常检测
+
+audio.sh 仅在手动接力和音频监测启用时增加蓝牙状态采样。speech.awk 从 bluetooth_manager 中读取唯一在线的 HeadsetClientStateMachine 及 SCO occupied，只返回状态枚举和单调时间。mAudioState 为 1 且 SCO 未占用时，结合新鲜的 voice.status 判定。ready 且通话列表为空时连续 30 秒触发 standby，asking 或 failed 时连续 15 秒触发 transfer。计时依赖 /proc/uptime，间隔超过 12 秒、时钟倒退、阶段变化或采样不可靠时重新计时。阈值用于排查，不能判断 iPhone 的路由列表或通话质量。test/speech.py 覆盖时间边界、采样中断、恢复和多个蓝牙角色。监测结果只供 WebUI 和日志读取。
+
+### 0.5.5 自动保连
+
+- 只有低功耗链路与模块自己的 GATT 回调都已连接，且小米服务未接入时，才累计等待时间。每轮独立计时。持续 120 秒后区分本机服务未注册和已注册但未持有连接。满 480 秒后至少间隔 15 秒再次观察，观察间隔超过 45 秒时重新确认。释放前再次检查系统通话与蓝牙状态。接口报错 133、257 时允许在空闲时释放失败的辅助句柄。
+- 实际释放后按 30、60、120 秒退避。原生服务连续接入 90 秒后重置。使用 elapsedRealtime 计算保连间隔，原有守护输入超时与接力时钟保持不变。沿用模式输入线程，约每 4 至 6 秒检测一次交互状态。发现从息屏转为交互或两次采样间累计休眠至少 15 秒时通知工作线程重新检查，不持有唤醒锁。
+- 只将辅助连接回调归类为超时、对端结束、本机结束或其他中断。该事件不独立作为小米服务中断的依据。WebUI 使用本机检测时刻估算每次恢复耗时。
+- RulesTest 用模拟时间覆盖八小时未接入、旧窗口残留、休眠、亮屏、确认期间恢复和通话忙碌。实机通宵表现及 iPhone 侧应用接入行为仍需另行验证。

@@ -17,13 +17,13 @@ with tempfile.TemporaryDirectory() as tmp:
     (task/'101').mkdir(parents=True)
     (task/'102').mkdir()
     (task/'101/comm').write_text('android.bluetooth\n')
-    def fixture(brand='Xiaomi',fw='OS4.1.1.0.OTHER',sdk=37,grade='matched',plugin=502,service=True,uid=1002,pid='101'):
+    def fixture(brand='Xiaomi',fw='OS4.1.1.0.OTHER',sdk=37,grade='matched',plugin=505,service=True,uid=1002,pid='101'):
         def package(present):return 'echo package:fixture' if present else 'echo missing'
         fake=original.replace('/system/bin/getprop ro.product.brand','echo '+brand).replace('/system/bin/getprop ro.build.version.incremental','echo '+fw).replace('/system/bin/getprop ro.build.version.sdk','echo '+str(sdk))
         fake=fake.replace('/system/bin/pm path com.milink.service',package(service)).replace('/system/bin/pidof com.android.bluetooth','echo '+pid).replace('dir=/proc/','dir=./proc/')
         fake=fake.replace('/system/bin/pm path zak.relay.manual',package(plugin>0)).replace('/system/bin/dumpsys -t 4 package zak.relay.manual','echo versionCode='+str(plugin)+' test')
         (task.parent/'status').write_text('Uid: '+str(uid)+' '+str(uid)+' 1002 1002\n')
-        (task/'102/comm').write_text('MiL052_'+grade+'\n' if grade else 'MiL051_matched\n')
+        (task/'102/comm').write_text('MiL055_'+grade+'\n' if grade else 'MiL051_matched\n')
         compat.write_text(fake)
         return subprocess.check_output(['sh','-c','. ./compat.sh; capability'],cwd=d,text=True).strip()
     (d/'peer.status').write_text('auto hfp\n')
@@ -33,12 +33,12 @@ with tempfile.TemporaryDirectory() as tmp:
             (d/'cap.status').write_text(grade+'\n')
             run(ctl,'allow');assert (d/'manual').read_text().strip()=='on'
             run(ctl,'refuse')
-    (task/'101/comm').write_text('MiL052_matched\n')
+    (task/'101/comm').write_text('MiL055_matched\n')
     assert fixture()=='unreadable'
     (task/'101/comm').write_text('android.bluetooth\n')
     def install():
         return subprocess.run(['sh','-c','MODPATH=$PWD; abort(){ exit 47; }; ui_print(){ :; }; set_perm(){ :; }; . ./customize.sh'],cwd=d).returncode
-    for kw,expected in [({'brand':'POCO'},'device'),({'fw':'OS3.9'},'device'),({'sdk':38},'device'),({'service':False},'service'),({'sdk':35},'android'),({'grade':''},'inactive'),({'grade':'bogus'},'unreadable'),({'uid':1000},'unreadable'),({'pid':''},'starting_bt'),({'pid':'101 102'},'unreadable'),({'plugin':303},'version'),({'plugin':400},'version'),({'plugin':401},'version'),({'plugin':402},'version'),({'plugin':403},'version'),({'plugin':404},'version'),({'plugin':405},'version'),({'plugin':500},'version'),({'plugin':501},'version'),({'plugin':5020},'version'),({'plugin':0},'plugin')]+[({'grade':g},g) for g in ('fields','methods','classes','events','path','hook')]:
+    for kw,expected in [({'brand':'POCO'},'device'),({'fw':'OS3.9'},'device'),({'sdk':38},'device'),({'service':False},'service'),({'sdk':35},'android'),({'grade':''},'inactive'),({'grade':'bogus'},'unreadable'),({'uid':1000},'unreadable'),({'pid':''},'starting_bt'),({'pid':'101 102'},'unreadable'),({'plugin':303},'version'),({'plugin':400},'version'),({'plugin':401},'version'),({'plugin':402},'version'),({'plugin':403},'version'),({'plugin':404},'version'),({'plugin':405},'version'),({'plugin':500},'version'),({'plugin':501},'version'),({'plugin':502},'version'),({'plugin':503},'version'),({'plugin':504},'version'),({'plugin':5050},'version'),({'plugin':0},'plugin')]+[({'grade':g},g) for g in ('fields','methods','classes','events','path','hook')]:
         assert fixture(**kw)==expected
         assert install()==(47 if expected=='device' else 0)
         (d/'cap.status').write_text(expected+'\n')
@@ -126,10 +126,13 @@ for line in sys.stdin.buffer:
     print('D arbitrary private',flush=True)
     print('V standby_error -',flush=True)
     print('P auto hfp',flush=True)
+    print('E le_timeout',flush=True)
+    print('E InvalidToken',flush=True)
     print('R InvalidToken 0 0 0',flush=True)
     if 'refresh' in line.decode().split():pathlib.Path('refreshed').touch()
     print('R '+{'auto':'guarded 1 1 2','pause':'paused x x 0','watch':'online 1 1 0'}[m],flush=True)
 """)
+    (d/'link.history').write_text('1797740200 waiting 0 0 1\n'*512)
     proc=subprocess.Popen(['sh',str(service)])
     try:
         for m,event in [('auto','guarded 1 1 2'),('watch','online 1 1 0'),('pause','paused x x 0')]*11:
@@ -165,5 +168,5 @@ for line in sys.stdin.buffer:
         proc.wait(timeout=4)
     assert run(ctl).startswith('pause disabled')
     log=(d/'link.history').read_text()
-    assert len(log.splitlines())==32 and 'InvalidToken' not in log
-    print('Supervisor, mode switching, pause, disabled, stale status and last 32 entries passed.')
+    assert len(log.splitlines())==512 and 'le_timeout x x 0' in log and 'InvalidToken' not in log
+    print('Supervisor, mode switching, pause, disabled, stale status and last 512 entries passed.')

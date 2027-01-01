@@ -130,22 +130,69 @@ public class RulesTest {
         ok(p.evaluate(10,true,true,true,false,true,true,true)==Policy.Action.WAIT);
         ok(p.evaluate(20,true,true,true,false,false,false,false)==Policy.Action.WAIT);
         ok(p.evaluate(30,true,true,true,false,true,false,true)==Policy.Action.WAIT);
-        ok(p.evaluate(120029,true,true,true,false,true,false,true)==Policy.Action.WAIT);
-        ok(p.evaluate(120031,true,false,true,false,true,false,true)==Policy.Action.WAIT);
-        ok(p.evaluate(120032,true,true,true,false,true,false,true)==Policy.Action.RELEASE);
-        ok(p.evaluate(130000,true,true,false,false,false,false,false)==Policy.Action.WAIT);
-        ok(p.evaluate(240033,true,true,false,false,false,false,false)==Policy.Action.OPEN);
-        ok(p.evaluate(240034,false,true,true,false,false,false,false)==Policy.Action.RELEASE);
-        ok(p.evaluate(240035,false,true,false,false,true,true,false)==Policy.Action.WAIT);
-        ok(p.evaluate(240036,true,false,false,false,true,true,false)==Policy.Action.WAIT);
+        ok(!p.stalled(120029)&&p.stalled(120030));
+        ok(p.evaluate(120032,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(480030,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(495030,true,false,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(510030,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(525029,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(525030,true,true,true,false,true,false,true)==Policy.Action.RELEASE);
+        ok(p.retryAt==0);
+        p.released(525030);
+        ok(p.evaluate(535030,true,true,false,false,false,false,false)==Policy.Action.WAIT);
+        ok(p.delay(535030,false,false,false,false)==20000);
+        ok(p.evaluate(555030,true,true,false,false,false,false,false)==Policy.Action.OPEN);
+        ok(p.evaluate(555031,false,true,true,false,false,false,false)==Policy.Action.RELEASE);
+        ok(p.evaluate(555032,false,true,false,false,true,true,false)==Policy.Action.WAIT);
+        ok(p.evaluate(555033,true,false,false,false,true,true,false)==Policy.Action.WAIT);
         for(int i=0;i<8;i++){
-            long t=300000+i*1000000L;
+            long t=600000+i*1000000L;
             ok(p.evaluate(t,true,true,true,true,false,false,false)==Policy.Action.RELEASE);
-            ok(p.retryAt>t&&p.retryAt-t<=900000);
+            p.released(t);
+            ok(p.retryAt-t==(i==0?30000:i==1?60000:120000));
         }
         ok(p.evaluate(9000000,true,true,true,false,true,true,true)==Policy.Action.WAIT);
         ok(p.evaluate(9090001,true,true,true,false,true,true,true)==Policy.Action.WAIT);
         ok(p.errors==0&&p.retryAt==0);
+        // 04:50 incident: BLE has existed for minutes without our handle.
+        p.reset();
+        p.evaluate(100,true,true,false,false,true,false,false);
+        p.evaluate(1000100,true,true,true,false,true,false,true);
+        ok(p.unowned==1000100&&!p.stalled(1000200));
+        ok(p.evaluate(3600000,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(7200000,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(7215000,true,true,true,false,true,true,true)==Policy.Action.WAIT);
+        ok(p.unowned==-1&&p.overdue==-1);
+        ok(p.delay(7215000,true,true,true,false)==75000);
+        ok(p.evaluate(7300000,true,true,true,false,true,false,true)==Policy.Action.WAIT);
+        ok(p.evaluate(7400000,true,true,true,false,false,false,false)==Policy.Action.WAIT);
+        ok(p.unowned==-1);
+        Policy.Pulse pulse=new Policy.Pulse();
+        ok(!pulse.observe(1000,900,false)&&!pulse.due(4999)&&pulse.due(5000));
+        ok(pulse.observe(5000,4900,true));
+        ok(!pulse.observe(10000,9900,true));
+        ok(pulse.observe(400000,10000,null));
+        ok(!pulse.observe(405000,15000,true));
+        Link.Ticket ticket=new Link.Ticket();
+        ticket.onConnectionStateChange(null,0,2);
+        ticket.onConnectionStateChange(null,8,0);
+        ticket.onConnectionStateChange(null,0,2);
+        ok("le_timeout".equals(ticket.takeLoss())&&ticket.takeLoss()==null);
+        ticket.close();
+        // Simulate eight hours of absent MiLink with immediate BLE returns.
+        p.reset();int renewals=0;boolean held=false;long lastRelease=-1;
+        for(long ms=0;ms<28800000;ms+=15000){
+            Policy.Action act=p.evaluate(ms,true,true,held,false,held,false,held);
+            if(act==Policy.Action.OPEN){
+                if(lastRelease>=0)ok(ms-lastRelease<=120000);
+                held=true;
+            }else if(act==Policy.Action.RELEASE){
+                ok(held&&ms-p.unowned>=495000);p.released(ms);
+                held=false;lastRelease=ms;renewals++;
+            }
+        }
+        ok(renewals>0&&renewals<=48);
+        ok(p.evaluate(28800000,true,true,true,false,true,true,true)==Policy.Action.WAIT);
         UUID id=UUID.randomUUID();
         String code=Permit.issue(26,2000,id,A);
         String pending=Permit.setup(26,2000,A);

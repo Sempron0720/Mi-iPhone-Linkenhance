@@ -15,6 +15,11 @@ read_mode() {
     value=$(cat mode 2>/dev/null) || value=pause
     case "$value" in auto|watch|pause) ;; *) value=pause ;; esac
 }
+history_add() {
+    { if [ -f link.history ]; then tail -n 511 link.history; fi
+      printf '%s %s\n' "$1" "$2"
+    } > "events.$$" && mv -f "events.$$" link.history
+}
 record() {
     entry="$1 ${2:-x} ${3:-x} ${4:-0}"
     stamp=$(date +%s)
@@ -22,9 +27,7 @@ record() {
     if [ -r link.status ]; then read -r previous prior < link.status || :; fi
     printf '%s %s\n' "$stamp" "$entry" > "state.$$" && mv -f "state.$$" link.status
     if [ "$prior" != "$entry" ]; then
-        { if [ -f link.history ]; then tail -n 31 link.history; fi
-          printf '%s %s\n' "$stamp" "$entry"
-        } > "events.$$" && mv -f "events.$$" link.history
+        history_add "$stamp" "$entry"
     fi
 }
 while enabled && [ "$(/system/bin/getprop sys.boot_completed)" != 1 ]; do sleep 5; done
@@ -32,6 +35,8 @@ enabled || exit 0
 rm -f cap.status peer.status voice.status voice.issue refresh handover link.status
 platform_ok || { echo device > cap.status; record device; exit 0; }
 sleep 8
+# Independent observer. Never inherit the main service lock or join the relay pipe.
+/system/bin/sh ./audio.sh </dev/null >/dev/null 2>&1 &
 disarm() {
     if [ "$(cat manual 2>/dev/null)" = on ]; then
         printf 'off\n' > "safe.$$" && mv -f "safe.$$" manual
@@ -101,6 +106,12 @@ drop_to_shell() {
 }
 receive() {
     while read -r prefix token ble app aid rest; do
+        if [ "$prefix" = E ]; then
+            case "$token" in le_timeout|le_remote|le_local|le_lost)
+                history_add "$(date +%s)" "$token x x 0" ;;
+            esac
+            continue
+        fi
         if [ "$prefix" = M ]; then
             if [ -z "$aid$rest" ]; then marker_request "$token" "$ble" "$app" || :; fi
             continue
@@ -134,7 +145,7 @@ receive() {
         [ "$prefix" = R ] || continue
         case "$token" in
             denied|error) record "$token"; continue ;;
-            paused|settings|no_target|multiple|other_owner|format|bt_off|busy|retry|changed|unknown|partial|lost|waiting|online|guarded|needs_app|no_feed) ;;
+            paused|settings|no_target|multiple|other_owner|format|bt_off|busy|retry|changed|unknown|partial|lost|waiting|online|guarded|renew|gatt_error|native_wait|needs_app|no_feed) ;;
             *) continue ;;
         esac
         case "$ble$app$aid" in [01x][01x][012]) ;; *) continue ;; esac

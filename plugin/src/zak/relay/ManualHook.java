@@ -64,7 +64,7 @@ public final class ManualHook implements IXposedHookLoadPackage {
             Thread marker=new Thread(()->{
                 Object lock=new Object();
                 synchronized(lock){for(;;)try{lock.wait();}catch(InterruptedException done){return;}}
-            },"MiL052_"+state);
+            },"MiL055_"+state);
             marker.setDaemon(true);
             marker.start();
         }catch(Throwable ignored){note("report_unavailable");}
@@ -107,7 +107,7 @@ public final class ManualHook implements IXposedHookLoadPackage {
         catch(Exception | LinkageError ignored){note("standard_refresh");return null;}
     }
     private static void note(String text){
-        try{Log.i("Mi-iPhone-Linkenhance","v052 "+text);}catch(Throwable ignored){}
+        try{Log.i("Mi-iPhone-Linkenhance","v055 "+text);}catch(Throwable ignored){}
     }
     private static boolean match(BluetoothDevice d){
         return d!=null&&d.getBondState()==BluetoothDevice.BOND_BONDED;
@@ -254,11 +254,11 @@ public final class ManualHook implements IXposedHookLoadPackage {
                 })!=null);
                 report(speed==null?"standard":speed.mode());
                 note("ready");
-                XposedBridge.log("Mi-iPhone-Linkenhance: v052 Bluetooth manual route adapter ready");
+                XposedBridge.log("Mi-iPhone-Linkenhance: v055 Bluetooth manual route adapter ready");
             }catch(Throwable t){
                 report(stage);
                 note("inactive_"+stage);
-                XposedBridge.log("Mi-iPhone-Linkenhance: v052 Bluetooth adapter inactive "+t.getClass().getSimpleName());
+                XposedBridge.log("Mi-iPhone-Linkenhance: v055 Bluetooth adapter inactive "+t.getClass().getSimpleName());
             }
         }
     }
